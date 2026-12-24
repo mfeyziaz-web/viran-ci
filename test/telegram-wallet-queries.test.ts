@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { submitManualDeposit } from "../src/services/wallet-deposits";
 import {
   getCustomerWalletSummary,
+  getFinanceDepositReceipt,
   listCustomerDepositRequests,
   listFinanceDepositQueue
 } from "../src/services/telegram-wallet-queries";
@@ -68,6 +69,31 @@ describe("Telegram wallet query services", () => {
       customerNote: "Bank transfer",
       receiptAttached: false
     });
+  });
+
+  it("requires a currently active Finance grant to retrieve a receipt", async () => {
+    const { customerId, financeId, now } = await seedCustomerAndFinance();
+    const deposit = await submitManualDeposit({ DB: db }, {
+      userId: customerId,
+      amountIrr: 99000,
+      idempotencyKey: randomUUID(),
+      requestedAt: now + 1,
+      receiptFileId: "photo:finance-receipt-test"
+    });
+
+    const receipt = await getFinanceDepositReceipt(
+      db, financeId, deposit.depositRequestId, now + 2
+    );
+    expect(receipt.receiptFileRef).toBe("photo:finance-receipt-test");
+
+    await db.prepare(`
+      UPDATE user_roles SET revoked_at = ?
+       WHERE user_id = ? AND role_id = 'role-finance-v1'
+    `).bind(now + 3, financeId).run();
+
+    await expect(getFinanceDepositReceipt(
+      db, financeId, deposit.depositRequestId, now + 4
+    )).rejects.toThrow("deposit_queue_permission_denied");
   });
 
   it("does not allow customers to read the global Finance queue", async () => {
