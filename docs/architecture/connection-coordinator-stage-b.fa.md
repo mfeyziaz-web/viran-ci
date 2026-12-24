@@ -44,3 +44,14 @@
 ## خروجی و محدودیت
 
 این مرحله فقط primitive پایدار و قابل آزمون را فراهم می‌کند. هنوز مسیر واقعی احراز هویت، اتصال به Quota Ledger، Relay و پذیرش payload ساخته نشده است؛ بنابراین این کلاس به‌تنهایی سرویس اتصال مشتری را فعال نمی‌کند.
+
+
+## Stage C prerequisite: pre-Relay pending abort
+
+The lifecycle model and SQLite-backed test Durable Object now support a terminal `aborted` state distinct from `closed`:
+- Only a `pending` reservation may be aborted.
+- The transition requires a unique abort evidence ID, matching fencing token, and the explicit internal assertion `relayHandoff: "not_started"`.
+- Aborted records do not occupy a connection slot; they remain persisted for audit and idempotent retry.
+- Aborted records never carry Relay close evidence and cannot be mistaken for a confirmed Relay close.
+- The handoff assertion is not cryptographic proof. The method must remain behind a trusted, non-public orchestration boundary; no public route or production binding exists.
+- Active, closing, uncertain, revoked, or closed connections cannot use this compensation path.

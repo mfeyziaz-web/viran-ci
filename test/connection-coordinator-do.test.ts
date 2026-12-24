@@ -112,6 +112,40 @@ describe("SQLite-backed Connection Coordinator Durable Object", () => {
     expect(await stub.getStatus()).toMatchObject({ occupiedConnections: 0 });
   });
 
+  it("persists a distinct pre-Relay abort and releases only the pending slot", async () => {
+    const stub = newStub("worker-abort-pending-0001");
+    const reservation = await stub.reserve(reserveInput("connection-abort-0001", "reserve-abort-0001"));
+    expect(reservation.ok).toBe(true);
+
+    const aborted = await stub.abortPending({
+      connectionId: "connection-abort-0001",
+      commandId: "abort-pending-0001",
+      payloadHash: "abort-pending-hash-0001",
+      fencingToken: 1,
+      abortEvidenceId: "admission-no-relay-handoff-0001",
+      abortedAtMs: 1_900_000_002_000,
+      relayHandoff: "not_started"
+    });
+    expect(aborted).toMatchObject({
+      ok: true,
+      value: { state: "aborted", closeEvidenceId: null, abortEvidenceId: "admission-no-relay-handoff-0001" }
+    });
+    expect(await stub.getStatus()).toMatchObject({
+      totalConnections: 1,
+      occupiedConnections: 0,
+      connections: [{ connectionId: "connection-abort-0001", state: "aborted" }]
+    });
+    expect(await stub.abortPending({
+      connectionId: "connection-abort-0001",
+      commandId: "abort-pending-0001",
+      payloadHash: "abort-pending-hash-0001",
+      fencingToken: 1,
+      abortEvidenceId: "admission-no-relay-handoff-0001",
+      abortedAtMs: 1_900_000_002_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: true, replayed: true });
+  });
+
   it("keeps different Worker identities isolated", async () => {
     const first = newStub("worker-isolation-a");
     const second = newStub("worker-isolation-b");
