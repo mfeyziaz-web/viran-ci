@@ -4,6 +4,11 @@ import { describe, expect, it } from "vitest";
 import { ensureCustomerWallet } from "../src/services/wallet-deposits";
 import { checkoutWithWallet } from "../src/services/wallet-checkout";
 import { intakeNextCommerceProvisioningEvent } from "../src/services/commerce-provisioning-intake";
+import {
+  claimNextCommerceProvisioningJob,
+  completeCommerceProvisioningJob,
+  retryCommerceProvisioningJob
+} from "../src/services/commerce-provisioning-job-runner";
 
 async function createPaidOrder(prefix: string) {
   const db = env.SERVICE_TEST_DB;
@@ -130,5 +135,93 @@ describe("commerce provisioning intake", () => {
     expect(jobs?.count).toBe(1);
     expect(subscriptions?.count).toBe(1);
     expect(outbox?.status).toBe("delivered");
+  });
+});
+
+
+describe("commerce provisioning job runner", () => {
+  async function queueOneJob(prefix: string) {
+    const { db, orderId } = await createPaidOrder(prefix + randomUUID());
+    const intakeNow = Date.now() + 200;
+    const intake = await intakeNextCommerceProvisioningEvent(db, { now: intakeNow });
+    expect(intake.status).toBe("accepted");
+    if (intake.status !== "accepted") throw new Error("test_intake_not_accepted");
+    return { db, orderId, jobId: intake.jobIds[0], intakeNow };
+  }
+
+  it("claims a queued job once and fences stale owners after lease reclamation", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-lease-");
+    const first = await claimNextCommerceProvisioningJob(db, {
+      now: intakeNow + 1, leaseMs: 100
+    });
+    expect(first.status).toBe("claimed");
+    if (first.status !== "claimed") throw new Error("test_job_not_claimed");
+    expect(first.job.id).toBe(jobId);
+    expect(first.job.subscriptionStatus).toBe("pending_provision");
+    expect(first.job.orderStatus).toBe("provisioning");
+
+    await expect(claimNextCommerceProvisioningJob(db, {
+      now: intakeNow + 2, leaseMs: 100
+    })).resolves.toEqual({ status: "idle" });
+
+    const reclaimed = await claimNextCommerceProvisioningJob(db, {
+      now: first.job.lockedUntil, leaseMs: 100
+    });
+    expect(reclaimed.status).toBe("claimed");
+    if (reclaimed.status !== "claimed") throw new Error("test_job_not_reclaimed");
+    expect(reclaimed.job.lockToken).not.toBe(first.job.lockToken);
+
+    await expect(retryCommerceProvisioningJob(db, {
+      jobId, lockToken: first.job.lockToken, now: first.job.lockedUntil + 1,
+      errorCode: "stale_worker"
+    })).resolves.toEqual({ status: "lease_lost", jobId });
+  });
+
+  it("schedules exponential retry and makes the job claimable at its due time", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-retry-");
+    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1 });
+    expect(claimed.status).toBe("claimed");
+    if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
+
+    const failedAt = intakeNow + 2;
+    const retry = await retryCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: failedAt,
+      errorCode: "worker_capacity_unavailable",
+      baseRetryMs: 1_000, maxRetryMs: 10_000
+    });
+    expect(retry).toEqual({
+      status: "retry_scheduled", jobId,
+      availableAt: failedAt + 1_000, attemptCount: 1
+    });
+
+    await expect(claimNextCommerceProvisioningJob(db, {
+      now: failedAt + 999
+    })).resolves.toEqual({ status: "idle" });
+
+    const next = await claimNextCommerceProvisioningJob(db, {
+      now: failedAt + 1_000
+    });
+    expect(next.status).toBe("claimed");
+    if (next.status === "claimed") {
+      expect(next.job.attemptCount).toBe(2);
+    }
+  });
+
+  it("does not complete before activation and dead-letters at the attempt limit", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-terminal-");
+    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1 });
+    expect(claimed.status).toBe("claimed");
+    if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
+
+    await expect(completeCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: intakeNow + 2
+    })).resolves.toEqual({ status: "not_ready", jobId });
+
+    await expect(retryCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: intakeNow + 3,
+      errorCode: "provisioning_failed", maxAttempts: 1
+    })).resolves.toEqual({
+      status: "dead_lettered", jobId, attemptCount: 1
+    });
   });
 });
