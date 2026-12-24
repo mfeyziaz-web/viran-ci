@@ -1,4 +1,5 @@
 import { bootstrapInitialAdmin } from "../services/admin-bootstrap";
+import { listActiveProducts } from "../services/product-catalog";
 
 const WEBHOOK_PATH = "/telegram/webhook";
 const MAX_WEBHOOK_BYTES = 16 * 1024;
@@ -88,10 +89,10 @@ async function readLimitedBody(request: Request): Promise<string | null> {
   }
 }
 
-function isBootstrapCommand(update: TelegramUpdate): {
-  telegramUserId: string;
-  chatId: number;
-} | null {
+function isPrivateHumanCommand(
+  update: TelegramUpdate,
+  expectedText: string
+): { telegramUserId: string; chatId: number } | null {
   const message = update.message;
   const sender = message?.from;
   const chat = message?.chat;
@@ -104,12 +105,62 @@ function isBootstrapCommand(update: TelegramUpdate): {
     return null;
   }
   if (typeof chat.id !== "number" || !Number.isSafeInteger(chat.id) ||
-      chat.id !== sender.id) {
+      chat.id !== sender.id || message.text !== expectedText) {
     return null;
   }
-  if (message.text !== "/bootstrap") return null;
 
   return { telegramUserId: String(sender.id), chatId: chat.id };
+}
+
+function isBootstrapCommand(update: TelegramUpdate) {
+  return isPrivateHumanCommand(update, "/bootstrap");
+}
+
+function isStartCommand(update: TelegramUpdate) {
+  return isPrivateHumanCommand(update, "/start");
+}
+
+function safeCatalogLabel(value: string): string {
+  return value
+    .replace(/[\\u0000-\\u001f\\u007f]/g, " ")
+    .replace(/\\s+/g, " ")
+    .trim()
+    .slice(0, 80) || "بسته اشتراک";
+}
+
+function formatDuration(seconds: number): string {
+  const units: Array<[number, string]> = [
+    [86_400, "روز"],
+    [3_600, "ساعت"],
+    [60, "دقیقه"]
+  ];
+  for (const [unitSeconds, label] of units) {
+    if (seconds % unitSeconds === 0) {
+      return `${new Intl.NumberFormat("fa-IR").format(seconds / unitSeconds)} ${label}`;
+    }
+  }
+  return `${new Intl.NumberFormat("fa-IR").format(seconds)} ثانیه`;
+}
+
+function formatProductCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>): string {
+  if (products.length === 0) {
+    return "در حال حاضر بسته فعالی برای فروش وجود ندارد.";
+  }
+
+  const lines = ["بسته‌های فعال VIRAN:"];
+  for (const product of products) {
+    const name = safeCatalogLabel(product.name);
+    const quota = `${new Intl.NumberFormat("fa-IR").format(product.displayQuotaValue)} ${product.displayQuotaUnit}`;
+    const price = new Intl.NumberFormat("fa-IR").format(product.priceIrr);
+    lines.push(
+      "",
+      name,
+      `حجم: ${quota}`,
+      `مدت: ${formatDuration(product.durationSeconds)}`,
+      `قیمت: ${price} ریال`
+    );
+  }
+  return lines.join("\n").slice(0, 3900);
 }
 
 async function replyToTelegram(
@@ -167,22 +218,44 @@ export async function handleTelegramWebhook(
     return response(400, { error: "invalid_request" });
   }
 
-  const command = isBootstrapCommand(update);
-  if (!command) return response(200, { ok: true });
+  const bootstrapCommand = isBootstrapCommand(update);
+  const startCommand = isStartCommand(update);
+  if (!bootstrapCommand && !startCommand) return response(200, { ok: true });
 
   const botToken = bindings.TELEGRAM_BOT_TOKEN;
+  if (!botToken?.trim() || !bindings.DB) {
+    return response(503, { error: "service_unavailable" });
+  }
+
+  if (startCommand) {
+    try {
+      const products = await listActiveProducts(
+        { DB: bindings.DB },
+        { nowMs: Date.now(), limit: 20 }
+      );
+      await replyToTelegram(
+        botToken,
+        startCommand.chatId,
+        formatProductCatalog(products),
+        telegramFetch
+      );
+      return response(200, { ok: true });
+    } catch {
+      return response(503, { error: "service_unavailable" });
+    }
+  }
+
   const ownerTelegramId = bindings.VIRAN_BOOTSTRAP_ADMIN_TELEGRAM_ID;
-  if (!botToken?.trim() || !bindings.DB || !ownerTelegramId ||
-      !/^\d{1,16}$/.test(ownerTelegramId) ||
+  if (!ownerTelegramId || !/^\\d{1,16}$/.test(ownerTelegramId) ||
       !Number.isSafeInteger(Number(ownerTelegramId)) || Number(ownerTelegramId) <= 0 ||
       String(Number(ownerTelegramId)) !== ownerTelegramId) {
     return response(503, { error: "service_unavailable" });
   }
 
   let created = false;
-  if (command.telegramUserId === ownerTelegramId) {
+  if (bootstrapCommand.telegramUserId === ownerTelegramId) {
     try {
-      created = await bootstrapInitialAdmin(bindings.DB, command.telegramUserId);
+      created = await bootstrapInitialAdmin(bindings.DB, bootstrapCommand.telegramUserId);
     } catch {
       created = false;
     }
@@ -191,7 +264,7 @@ export async function handleTelegramWebhook(
   const message = created
     ? "مدیر اولیه VIRAN با موفقیت ایجاد شد. راه‌اندازی یک‌باره تکمیل شده است."
     : "درخواست راه‌اندازی انجام نشد. اگر مدیر اولیه قبلاً ایجاد شده باشد، این عملیات قابل تکرار نیست.";
-  await replyToTelegram(botToken, command.chatId, message, telegramFetch);
+  await replyToTelegram(botToken, bootstrapCommand.chatId, message, telegramFetch);
 
   return response(200, { ok: true });
 }
