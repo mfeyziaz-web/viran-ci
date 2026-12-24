@@ -135,9 +135,21 @@ export async function listFinanceDepositQueue(
       FROM deposit_requests d
       JOIN users u ON u.id = d.user_id
      WHERE d.status IN ('submitted','under_review')
+       AND EXISTS (
+         SELECT 1
+           FROM users actor
+           JOIN user_roles ur ON ur.user_id = actor.id
+           JOIN roles r ON r.id = ur.role_id AND r.code = 'finance'
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE actor.id = ? AND actor.status = 'active'
+            AND ur.assigned_at <= ? AND ur.revoked_at IS NULL
+            AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+            AND p.code = 'finance.deposits.read'
+       )
      ORDER BY d.created_at ASC, d.id ASC
      LIMIT ?
-  `).bind(limit).all<{
+  `).bind(actorUserId, now, now, limit).all<{
     id: string;
     amountIrr: number;
     status: string;
@@ -202,7 +214,19 @@ export async function getFinanceDepositReceipt(
       FROM deposit_requests d
       JOIN users u ON u.id = d.user_id
      WHERE d.id = ?
-  `).bind(depositRequestId).first<FinanceDepositReceipt>();
+       AND EXISTS (
+         SELECT 1
+           FROM users actor
+           JOIN user_roles ur ON ur.user_id = actor.id
+           JOIN roles r ON r.id = ur.role_id AND r.code = 'finance'
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE actor.id = ? AND actor.status = 'active'
+            AND ur.assigned_at <= ? AND ur.revoked_at IS NULL
+            AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+            AND p.code = 'finance.deposits.read'
+       )
+  `).bind(depositRequestId, actorUserId, now, now).first<FinanceDepositReceipt>();
 
   if (!receipt) throw new Error("deposit_request_not_found");
   if (!receipt.receiptFileRef) throw new Error("deposit_receipt_not_found");
