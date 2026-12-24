@@ -49,7 +49,7 @@ function textValue(value: unknown, maxLength: number): string | null {
 }
 
 function formatIrr(value: number): string {
-  return \`\${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ریال\`;
+  return `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ریال`;
 }
 
 function parseAmount(value: string | undefined): number | null {
@@ -72,7 +72,7 @@ async function telegramCall(
   telegramFetch: typeof fetch
 ): Promise<void> {
   try {
-    await telegramFetch(\`https://api.telegram.org/bot\${token}/\${method}\`, {
+    await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       redirect: "error",
       headers: { "content-type": "application/json" },
@@ -94,12 +94,12 @@ async function reply(
 
 function fileReference(message: TelegramWalletMessage): string | null {
   const documentId = textValue(message.document?.file_id, 512);
-  if (documentId) return \`document:\${documentId}\`;
+  if (documentId) return `document:${documentId}`;
   const photos = Array.isArray(message.photo) ? message.photo : [];
   const photoId = photos.length
     ? textValue(photos[photos.length - 1]?.file_id, 512)
     : null;
-  return photoId ? \`photo:\${photoId}\` : null;
+  return photoId ? `photo:${photoId}` : null;
 }
 
 function isSafeTelegramId(value: unknown): value is number {
@@ -194,7 +194,7 @@ export async function handleTelegramWalletCommand(
         ? "حساب VIRAN شما آماده است.\n"
         : "";
       await reply(token, chat.id,
-        \`\${greeting}موجودی کیف پول: \${formatIrr(wallet.balanceIrr)}\nوضعیت: \${wallet.status === "active" ? "فعال" : "غیرفعال"}\nبرای راهنما /help را بفرست.\`,
+        `${greeting}موجودی کیف پول: ${formatIrr(wallet.balanceIrr)}\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}\nبرای راهنما /help را بفرست.`,
         telegramFetch);
       return true;
     }
@@ -217,13 +217,13 @@ export async function handleTelegramWalletCommand(
       const result = await submitManualDeposit({ DB: bindings.DB }, {
         userId: customer.userId,
         amountIrr: amount,
-        idempotencyKey: \`telegram-update-\${updateId}\`,
+        idempotencyKey: `telegram-update-${updateId}`,
         requestedAt: now,
         receiptFileId,
         customerNote: note
       });
       await reply(token, chat.id,
-        \`درخواست واریز ثبت شد.\nشناسه: \${result.depositRequestId}\nمبلغ: \${formatIrr(amount)}\nوضعیت: در انتظار بررسی مالی\`,
+        `درخواست واریز ثبت شد.\nشناسه: ${result.depositRequestId}\nمبلغ: ${formatIrr(amount)}\nوضعیت: در انتظار بررسی مالی`,
         telegramFetch);
       return true;
     }
@@ -232,7 +232,7 @@ export async function handleTelegramWalletCommand(
       const deposits = await listCustomerDepositRequests(bindings.DB, customer.userId, 5);
       const output = deposits.length
         ? deposits.map(item =>
-            \`• \${item.id}\n  \${formatIrr(item.amountIrr)} — \${item.status}\${item.receiptAttached ? " — رسید ثبت شده" : ""}\`
+            `• ${item.id}\n  ${formatIrr(item.amountIrr)} — ${item.status}${item.receiptAttached ? " — رسید ثبت شده" : ""}`
           ).join("\n")
         : "هنوز درخواست واریزی ثبت نکرده‌ای.";
       await reply(token, chat.id, output, telegramFetch);
@@ -243,7 +243,7 @@ export async function handleTelegramWalletCommand(
       const queue = await listFinanceDepositQueue(bindings.DB, customer.userId, now, 10);
       const output = queue.length
         ? queue.map(item =>
-            \`• \${item.id}\n  \${formatIrr(item.amountIrr)} — \${item.customerName ?? "مشتری"} — \${item.status}\${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}\${item.customerNote ? \`\n  توضیح: \${item.customerNote.slice(0, 120)}\` : ""}\`
+            `• ${item.id}\n  ${formatIrr(item.amountIrr)} — ${item.customerName ?? "مشتری"} — ${item.status}${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}${item.customerNote ? `\n  توضیح: ${item.customerNote.slice(0, 120)}` : ""}`
           ).join("\n")
         : "درخواست واریز در انتظار بررسی وجود ندارد.";
       await reply(token, chat.id, output, telegramFetch);
@@ -269,7 +269,7 @@ export async function handleTelegramWalletCommand(
       await telegramCall(token, method, {
         chat_id: chat.id,
         [mediaField]: fileId,
-        caption: \`رسید درخواست \${receipt.depositRequestId} — \${formatIrr(receipt.amountIrr)}\`
+        caption: `رسید درخواست ${receipt.depositRequestId} — ${formatIrr(receipt.amountIrr)}`
       }, telegramFetch);
       return true;
     }
@@ -279,7 +279,7 @@ export async function handleTelegramWalletCommand(
       const reason = safeReason(parts.slice(2).join(" "));
       if (!depositRequestId || reason.length < 3) {
         await reply(token, chat.id,
-          \`فرمت صحیح: \${command} شناسه‌درخواست توضیح\`,
+          `فرمت صحیح: ${command} شناسه‌درخواست توضیح`,
           telegramFetch);
         return true;
       }
@@ -293,7 +293,7 @@ export async function handleTelegramWalletCommand(
         actorUserId: customer.userId,
         decision: command === "/approve" ? "approve" : "reject",
         reason,
-        idempotencyKey: \`telegram-update-\${updateId}\`,
+        idempotencyKey: `telegram-update-${updateId}`,
         requestedAt: now
       });
       await reply(token, chat.id,
