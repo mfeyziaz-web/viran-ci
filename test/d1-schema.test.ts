@@ -62,3 +62,28 @@ describe("VIRAN infrastructure D1 schema fixture", () => {
     expect(result?.sql).toContain("operational_limit");
   });
 });
+
+describe("VIRAN commerce provisioning migration", () => {
+  it("installs the durable fenced provisioning job table", async () => {
+    const db = env.PRODUCTION_MIGRATION_DB;
+    const table = await db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'commerce_provisioning_jobs'"
+    ).first<{ sql: string }>();
+    expect(table?.sql).toContain("order_item_id");
+    expect(table?.sql).toContain("'processing'");
+    expect(table?.sql).toContain("'completed'");
+    const result = await db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+    ).all<{ name: string }>();
+    const names = new Set((result.results ?? []).map(row => row.name));
+    for (const required of [
+      "trg_commerce_provisioning_job_claim_guard",
+      "trg_commerce_provisioning_job_reclaim_guard",
+      "trg_commerce_provisioning_job_transition_guard",
+      "trg_commerce_provisioning_job_identity_immutable",
+      "trg_commerce_provisioning_job_no_delete"
+    ]) {
+      expect(names.has(required), `missing trigger: ${required}`).toBe(true);
+    }
+  });
+});
