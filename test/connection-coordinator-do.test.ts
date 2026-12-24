@@ -9,9 +9,10 @@ type CoordinatorTestEnv = {
 const coordinatorEnv = env as typeof env & CoordinatorTestEnv;
 let sequence = 0;
 
-function newStub(workerId = "worker-internal-0001") {
+function newStub(workerId?: string) {
   sequence += 1;
-  const id = coordinatorEnv.CONNECTION_COORDINATOR.idFromName(workerId);
+  const canonicalWorkerId = workerId ?? `worker-internal-${String(sequence).padStart(4, "0")}`;
+  const id = coordinatorEnv.CONNECTION_COORDINATOR.idFromName(canonicalWorkerId);
   return coordinatorEnv.CONNECTION_COORDINATOR.get(id);
 }
 
