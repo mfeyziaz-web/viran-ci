@@ -2,8 +2,32 @@ name: VIRAN required CI
 
 on:
   pull_request:
+    paths:
+      - "src/**"
+      - "test/**"
+      - "scripts/**"
+      - "docs/sql/**"
+      - "docs/architecture/**"
+      - "migrations/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "wrangler.jsonc"
+      - "vitest.config.ts"
   push:
     branches: [main, develop]
+    paths:
+      - "src/**"
+      - "test/**"
+      - "scripts/**"
+      - "docs/sql/**"
+      - "docs/architecture/**"
+      - "migrations/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "wrangler.jsonc"
+      - "vitest.config.ts"
   workflow_dispatch:
 
 permissions:
