@@ -59,8 +59,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gitleaks"
           docker run --rm \
             -v "$GITHUB_WORKSPACE/source:/scan:ro" \
+            -v "$GITHUB_WORKSPACE/destination/.gitleaks.toml:/config/.gitleaks.toml:ro" \
             -v "$RUNNER_TEMP/gitleaks:/report" \
             zricethezav/gitleaks:latest dir \
+            --config /config/.gitleaks.toml \
             --redact --report-format json --report-path /report/findings.json \
             --exit-code 1 /scan
           scan_status=$?
