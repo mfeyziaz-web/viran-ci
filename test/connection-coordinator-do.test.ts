@@ -61,7 +61,7 @@ describe("SQLite-backed Connection Coordinator Durable Object", () => {
   });
 
   it("keeps records and command receipts after object eviction and reactivation", async () => {
-    const stub = newStub();
+    const stub = newStub("worker-restart-0001");
     const request = reserveInput("connection-restart-0001", "reserve-restart-0001");
     const first = await stub.reserve(request);
     expect(first.ok).toBe(true);
@@ -69,7 +69,7 @@ describe("SQLite-backed Connection Coordinator Durable Object", () => {
     await evictDurableObject(stub);
 
     expect(await stub.getStatus()).toMatchObject({
-      workerId: "worker-internal-0001",
+      workerId: "worker-restart-0001",
       totalConnections: 1,
       occupiedConnections: 1
     });
@@ -113,11 +113,11 @@ describe("SQLite-backed Connection Coordinator Durable Object", () => {
   });
 
   it("keeps different Worker identities isolated", async () => {
-    const first = newStub("worker-internal-0001");
-    const second = newStub("worker-internal-0002");
+    const first = newStub("worker-isolation-a");
+    const second = newStub("worker-isolation-b");
     await first.reserve(reserveInput("connection-worker-a", "reserve-worker-a"));
     expect(await second.getStatus()).toMatchObject({
-      workerId: "worker-internal-0002",
+      workerId: "worker-isolation-b",
       totalConnections: 0,
       occupiedConnections: 0
     });
