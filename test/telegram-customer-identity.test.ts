@@ -25,7 +25,7 @@ describe("Telegram customer identity service", () => {
     expect(first.userId).toBe(second.userId);
     expect(first.displayName).toBe("Test Customer");
 
-    const counts = await db.prepare(\`
+    const counts = await db.prepare(`
       SELECT
         (SELECT COUNT(*) FROM users WHERE id = ?) AS users,
         (SELECT COUNT(*) FROM user_identities
@@ -33,7 +33,7 @@ describe("Telegram customer identity service", () => {
         (SELECT COUNT(*) FROM user_roles
           WHERE user_id = ? AND role_id = 'role-customer-v1'
             AND revoked_at IS NULL) AS customerRoles
-    \`).bind(first.userId, telegramUserId, first.userId).first<{
+    `).bind(first.userId, telegramUserId, first.userId).first<{
       users: number; identities: number; customerRoles: number;
     }>();
 
@@ -53,11 +53,11 @@ describe("Telegram customer identity service", () => {
     expect(second.userId).toBe(first.userId);
     expect(second.displayName).toBe("First");
 
-    const identity = await db.prepare(\`
+    const identity = await db.prepare(`
       SELECT username, first_name AS firstName, last_name AS lastName
         FROM user_identities
        WHERE provider = 'telegram' AND provider_user_id = ?
-    \`).bind(telegramUserId).first<{
+    `).bind(telegramUserId).first<{
       username: string; firstName: string; lastName: string;
     }>();
     expect(identity).toEqual({
