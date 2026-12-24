@@ -46,6 +46,10 @@
           {
             "name": "PROVISIONER_REPLAY",
             "class_name": "ProvisionerReplayDO"
+          },
+          {
+            "name": "CONNECTION_COORDINATOR",
+            "class_name": "ConnectionCoordinatorDO"
           }
         ]
       },
@@ -60,6 +64,12 @@
           "tag": "v2-provisioner-replay-test",
           "new_sqlite_classes": [
             "ProvisionerReplayDO"
+          ]
+        },
+        {
+          "tag": "v3-connection-coordinator-test",
+          "new_sqlite_classes": [
+            "ConnectionCoordinatorDO"
           ]
         }
       ]
