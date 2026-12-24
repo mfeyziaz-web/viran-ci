@@ -33,12 +33,12 @@ export async function getCustomerWalletSummary(
   db: D1Database,
   userId: string
 ): Promise<CustomerWalletSummary> {
-  const row = await db.prepare(\`
+  const row = await db.prepare(`
     SELECT id AS walletId, currency_code AS currencyCode,
            cached_balance_irr AS balanceIrr, status, version
       FROM wallets
      WHERE user_id = ? AND currency_code = 'IRR'
-  \`).bind(userId).first<{
+  `).bind(userId).first<{
     walletId: string;
     currencyCode: string;
     balanceIrr: number;
@@ -68,7 +68,7 @@ export async function listCustomerDepositRequests(
   limit: number = 5
 ): Promise<CustomerDepositSummary[]> {
   validateLimit(limit);
-  const rows = await db.prepare(\`
+  const rows = await db.prepare(`
     SELECT id, amount_irr AS amountIrr, status,
            CASE WHEN receipt_file_id IS NULL THEN 0 ELSE 1 END AS receiptAttached,
            created_at AS createdAt, reviewed_at AS reviewedAt,
@@ -77,7 +77,7 @@ export async function listCustomerDepositRequests(
      WHERE user_id = ?
      ORDER BY created_at DESC, id DESC
      LIMIT ?
-  \`).bind(userId, limit).all<{
+  `).bind(userId, limit).all<{
     id: string;
     amountIrr: number;
     status: string;
@@ -104,7 +104,7 @@ export async function listFinanceDepositQueue(
     throw new Error("invalid_finance_query_timestamp");
   }
 
-  const allowed = await db.prepare(\`
+  const allowed = await db.prepare(`
     SELECT 1 AS allowed
       FROM users u
       JOIN user_roles ur ON ur.user_id = u.id
@@ -116,13 +116,13 @@ export async function listFinanceDepositQueue(
        AND (ur.expires_at IS NULL OR ur.expires_at > ?)
        AND p.code = 'finance.deposits.read'
      LIMIT 1
-  \`).bind(actorUserId, now, now).first<{ allowed: number }>();
+  `).bind(actorUserId, now, now).first<{ allowed: number }>();
 
   if (allowed?.allowed !== 1) {
     throw new Error("deposit_queue_permission_denied");
   }
 
-  const rows = await db.prepare(\`
+  const rows = await db.prepare(`
     SELECT d.id, d.amount_irr AS amountIrr, d.status,
            CASE WHEN d.receipt_file_id IS NULL THEN 0 ELSE 1 END AS receiptAttached,
            d.created_at AS createdAt, d.reviewed_at AS reviewedAt,
@@ -137,7 +137,7 @@ export async function listFinanceDepositQueue(
      WHERE d.status IN ('submitted','under_review')
      ORDER BY d.created_at ASC, d.id ASC
      LIMIT ?
-  \`).bind(limit).all<{
+  `).bind(limit).all<{
     id: string;
     amountIrr: number;
     status: string;
@@ -178,7 +178,7 @@ export async function getFinanceDepositReceipt(
     throw new Error("invalid_finance_query_timestamp");
   }
 
-  const allowed = await db.prepare(\`
+  const allowed = await db.prepare(`
     SELECT 1 AS allowed
       FROM users u
       JOIN user_roles ur ON ur.user_id = u.id
@@ -190,19 +190,19 @@ export async function getFinanceDepositReceipt(
        AND (ur.expires_at IS NULL OR ur.expires_at > ?)
        AND p.code = 'finance.deposits.read'
      LIMIT 1
-  \`).bind(actorUserId, now, now).first<{ allowed: number }>();
+  `).bind(actorUserId, now, now).first<{ allowed: number }>();
 
   if (allowed?.allowed !== 1) {
     throw new Error("deposit_queue_permission_denied");
   }
 
-  const receipt = await db.prepare(\`
+  const receipt = await db.prepare(`
     SELECT d.id AS depositRequestId, d.receipt_file_id AS receiptFileRef,
            d.amount_irr AS amountIrr, u.display_name AS customerName
       FROM deposit_requests d
       JOIN users u ON u.id = d.user_id
      WHERE d.id = ?
-  \`).bind(depositRequestId).first<FinanceDepositReceipt>();
+  `).bind(depositRequestId).first<FinanceDepositReceipt>();
 
   if (!receipt) throw new Error("deposit_request_not_found");
   if (!receipt.receiptFileRef) throw new Error("deposit_receipt_not_found");
