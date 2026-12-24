@@ -182,6 +182,44 @@ describe("wallet and manual deposit services", () => {
     });
   });
 
+  it("does not allow a different finance actor to take over an under-review rejection", async () => {
+    const { customerId, financeId, now } = await seedUsers(true);
+    const otherFinanceId = "finance-other-" + randomUUID();
+    await env.SERVICE_TEST_DB.batch([
+      env.SERVICE_TEST_DB.prepare(`
+        INSERT INTO users (id, display_name, status, created_at, updated_at)
+        VALUES (?, 'Other Finance', 'active', ?, ?)
+      `).bind(otherFinanceId, now, now),
+      env.SERVICE_TEST_DB.prepare(`
+        INSERT INTO user_roles (id, user_id, role_id, assigned_by, assigned_at)
+        VALUES (?, ?, 'role-finance-v1', ?, ?)
+      `).bind("role-finance-other-" + randomUUID(), otherFinanceId, otherFinanceId, now)
+    ]);
+    const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      userId: customerId, amountIrr: 53000, idempotencyKey: randomUUID(), requestedAt: now + 1
+    });
+    await env.SERVICE_TEST_DB.prepare(`
+      UPDATE deposit_requests
+         SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'submitted'
+    `).bind(financeId, now + 2, now + 2, deposit.depositRequestId).run();
+
+    await expect(reviewManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      depositRequestId: deposit.depositRequestId,
+      actorUserId: otherFinanceId,
+      decision: "reject",
+      reason: "Receipt does not match the transfer",
+      idempotencyKey: randomUUID(),
+      requestedAt: now + 3
+    })).rejects.toThrow("deposit_rejection_not_applied");
+
+    const row = await env.SERVICE_TEST_DB.prepare(`
+      SELECT status, reviewed_by AS reviewedBy
+        FROM deposit_requests WHERE id = ?
+    `).bind(deposit.depositRequestId).first<{ status: string; reviewedBy: string }>();
+    expect(row).toEqual({ status: "under_review", reviewedBy: financeId });
+  });
+
   it("rejects a deposit without creating a ledger credit", async () => {
     const { customerId, financeId, now } = await seedUsers(true);
     const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
