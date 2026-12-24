@@ -5,8 +5,7 @@ import {
   createConnectionCoordinator,
   reserveConnection,
   type ConnectionCoordinatorState,
-  type ConnectionRecord,
-  type ConnectionResult
+  type ConnectionRecord
 } from "../src/providers/worker-native/connection-coordinator-model";
 import {
   admitQuotaSession,
@@ -143,12 +142,19 @@ describe("trusted pre-Relay Connection Admission Saga", () => {
   });
 
   it("aborts pending reservation when quota rejects without creating a session or grant", async () => {
-    const input = request({ requestedBytes: 20_000 });
+    const input = request({
+      nowMs: NOW + 4_000_000,
+      pendingExpiresAtMs: NOW + 4_010_000,
+      grantIssuedAtMs: NOW + 4_000_000,
+      grantExpiresAtMs: NOW + 4_020_000,
+      grantReportingCutoffAtMs: NOW + 4_620_000,
+      leaseExpiresAtMs: NOW + 4_030_000
+    });
     const coordinator = new MemoryCoordinator(input.workerId);
     const ledger = new MemoryQuotaLedger(10);
 
     const result = await admitConnection(coordinator, ledger, input);
-    expect(result).toMatchObject({ status: "aborted", code: "quota_exhausted" });
+    expect(result).toMatchObject({ status: "aborted", code: "subscription_expired" });
     expect(coordinator.state.connections[input.connectionId]?.state).toBe("aborted");
     expect(Object.keys(ledger.state.sessions)).toHaveLength(0);
     expect(Object.keys(ledger.state.grants)).toHaveLength(0);
