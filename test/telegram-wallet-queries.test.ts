@@ -87,9 +87,9 @@ describe("Telegram wallet query services", () => {
     expect(receipt.receiptFileRef).toBe("photo:finance-receipt-test");
 
     await db.prepare(`
-      UPDATE user_roles SET revoked_at = ?
+      UPDATE user_roles SET revoked_at = ?, revoked_by = ?
        WHERE user_id = ? AND role_id = 'role-finance-v1'
-    `).bind(now + 3, financeId).run();
+    `).bind(now + 3, financeId, financeId).run();
 
     await expect(getFinanceDepositReceipt(
       db, financeId, deposit.depositRequestId, now + 4
