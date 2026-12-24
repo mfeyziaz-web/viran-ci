@@ -12,7 +12,6 @@ import {
   admitQuotaSession,
   closeQuotaSession,
   createQuotaLedger,
-  type QuotaAdmission,
   type QuotaLedgerState,
   type QuotaResult,
   type QuotaSession
@@ -100,7 +99,7 @@ class MemoryQuotaLedger implements ConnectionAdmissionQuotaLedger {
   }
 
   async admitSession(input: Parameters<ConnectionAdmissionQuotaLedger["admitSession"]>[0]) {
-    if (this.throwAdmit) throw new Error("simulated lost admission response");
+    if (this.throwAdmit) { this.throwRead = true; throw new Error("simulated lost admission response"); }
     const result = admitQuotaSession(this.state, input);
     if (result.ok) this.state = result.state;
     return result;
@@ -160,7 +159,6 @@ describe("trusted pre-Relay Connection Admission Saga", () => {
     const coordinator = new MemoryCoordinator(input.workerId);
     const ledger = new MemoryQuotaLedger();
     ledger.throwAdmit = true;
-    ledger.throwRead = true;
 
     const result = await admitConnection(coordinator, ledger, input);
     expect(result).toMatchObject({ status: "uncertain", stage: "quota_admit" });
