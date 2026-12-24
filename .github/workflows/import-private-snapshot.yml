@@ -67,7 +67,7 @@ jobs:
           set -e
           if [[ -s "$RUNNER_TEMP/gitleaks/findings.json" ]]; then
             echo "Sanitized finding metadata (secret values are not printed):"
-            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) description=\(.Description)"' \
+            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) fingerprint=\(.Fingerprint) description=\(.Description)"' \
               "$RUNNER_TEMP/gitleaks/findings.json"
           else
             echo "Gitleaks did not produce a readable report."
