@@ -128,7 +128,7 @@ describe("Telegram initial administrator webhook", () => {
       message: {
         from: { id: Number(ownerTelegramId), is_bot: false },
         chat: { id: Number(ownerTelegramId), type: "private" },
-        text: "/start"
+        text: "/unknown"
       }
     });
     const ignored = await handleTelegramWebhook(makeRequest(otherCommand), bindings, telegramFetch);
