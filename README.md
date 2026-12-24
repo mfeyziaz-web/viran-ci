@@ -1,22 +1,101 @@
-# VIRAN CI
+# VIRAN
 
-Public CI runner for testing exact commits from the private `mfeyziaz-web/viran` repository.
+سامانه مدیریت و فروش اشتراک مبتنی بر Cloudflare Workers با محوریت ربات تلگرام.
 
-## Security model
+> وضعیت فعلی: اسکلت اجرایی اولیه Cloudflare Worker با TypeScript ایجاد شده است. منطق اولیه Failover، صف پایدار اعلان، Dispatcher متصل به RBAC و آداپتور Telegram پیاده‌سازی شده‌اند؛ handler زمان‌بندی‌شده Worker نیز آماده است اما Cron، D1 عملیاتی، Secret و ارسال واقعی عمداً فعال نشده‌اند. اتصال عملیاتی ربات، API و Provisioning واقعی هنوز انجام نشده‌اند.
 
-- Runs only through manual `workflow_dispatch`; no `pull_request`, `push`, or fork-triggered workflow receives private-repository credentials.
-- Checks out one exact 40-character commit SHA from the private VIRAN repository.
-- Uses a repository secret named `VIRAN_READ_TOKEN` for read-only access to the private source.
-- Does not upload source files, caches, or build artifacts.
-- Does not deploy Workers or modify Cloudflare resources.
-- The private source is present temporarily on the GitHub-hosted runner while tests execute. Workflow logs are public because this repository is public; do not add commands that print source files or secrets.
+## اصول محصول
 
-## Required setup
+- ربات تلگرام، رابط اصلی مشتری و پنل مدیریت مدیران است.
+- مشتری فقط حجم و مدت اشتراک را انتخاب می‌کند؛ جزئیات حساب Cloudflare و Worker از او پنهان می‌ماند.
+- کیف پول با واریز بانکی و تأیید مدیر شارژ می‌شود.
+- اشتراک به مشتری متصل است، نه به یک حساب Cloudflare یا Worker خاص.
+- سهمیه حجم و زمان مستقل نگهداری می‌شوند؛ با رسیدن هرکدام به حد، اشتراک غیرفعال می‌شود.
+- در خرابی Worker، امکان انتقال اشتراک به Worker دیگر با حفظ مانده حجم و زمان باید وجود داشته باشد.
+- تخصیص حساب‌های Cloudflare به‌صورت مشترک و تحت کنترل VIRAN انجام می‌شود.
+- هیچ ایمیل، شناسه حساب یا توکن Cloudflare نباید در کانفیگ یا رابط مشتری افشا شود.
+- هزینه عملیاتی زیرساخت باید تا حد امکان صفر بماند؛ قابلیت‌هایی که به زیرساخت پولی نیاز دارند پیش از پیاده‌سازی علامت‌گذاری و ارزیابی می‌شوند.
 
-Before running the workflow, create a fine-grained GitHub token restricted to the private `mfeyziaz-web/viran` repository with **Contents: Read-only** permission. Add it as an Actions repository secret in this repository named:
+## معماری سطح بالا
 
-`VIRAN_READ_TOKEN`
+1. **Telegram Interface** — فروشگاه مشتری، کیف پول، اشتراک، پشتیبانی و پنل مدیریت.
+2. **VIRAN Core** — منطق محصول، سفارش، کیف پول، اشتراک، قیمت‌گذاری و سیاست‌ها.
+3. **Account Manager** — نگهداری امن توکن‌های Cloudflare، سلامت حساب‌ها و عملیات استقرار.
+4. **Worker Pool** — مجموعه Workerهای قابل تخصیص با ظرفیت، قابلیت پروتکل و وضعیت سلامت.
+5. **Subscription Service** — هویت پایدار اشتراک، سهمیه، زمان، وضعیت و تخصیص جاری.
+6. **Usage Metering** — محاسبه ترافیک واقعی ورودی و خروجی برای هر مشتری در مسیرهایی که از Worker عبور می‌کنند.
+7. **Stable Subscription Endpoint** — نشانی پایدار مشتری که پیکربندی تخصیص فعلی را برمی‌گرداند.
 
-Never paste the token into chat, workflow files, commits, or logs.
+جزئیات و مرزبندی اجزا در [سند معماری](docs/architecture/overview.fa.md) آمده است. گیت‌های ساخت محیط Production مستقل و سیاست عدم استفاده از منابع قبلی در [چک‌لیست آمادگی Production](docs/operations/production-readiness.fa.md) ثبت شده‌اند.
 
-After the workflow is available on `main`, open **Actions → VIRAN private-source CI → Run workflow**, enter the exact VIRAN commit SHA, and start the run. Confirm all three jobs succeed for that exact SHA.
+قرارداد انتخاب نامزد و تراکنش اتمیک D1 در [سند قرارداد اجرایی Failover](docs/architecture/worker-failover-runtime-contract.fa.md) و وضعیت پیاده‌سازی فعلی، Outbox اعلان مدیریتی و محدودیت‌های تحویل در [گزارش پیاده‌سازی Runtime Failover](docs/architecture/worker-failover-runtime-implementation.fa.md) ثبت شده است.
+
+## مخازن
+
+- `viran-ci`: مخزن عمومی اصلی توسعه و مرجع نهایی محصول.
+- `viran-platform`: مخزن مرجع فقط‌خواندنی برای ممیزی رفتارها و قابلیت‌های BPB.
+- `viran1`: نسخه قدیمی/فورک نگهداری‌شده؛ محل توسعه VIRAN نیست.
+
+## شاخه‌ها
+
+- `main`: شاخه پایدار؛ تغییرات توسعه مستقیماً در آن انجام نمی‌شود.
+- `develop`: شاخه توسعه و محل تغییرات مرحله‌ای.
+
+## اسکلت اجرایی
+
+- نقطه ورود Worker: `src/index.ts`
+- پیکربندی محلی Wrangler: `wrangler.jsonc`
+- آزمون‌های runtime محلی: Vitest + `@cloudflare/vitest-plugin`
+- مسیر فعلی سلامت پردازش: `GET /health` و `HEAD /health`
+- محیط پیش‌فرض Worker هیچ Binding به D1 ندارد؛ Binding دیتابیس فقط در محیط `test` تعریف شده است.
+- پیکربندی فاقد route و custom domain است؛ هیچ Deploy در این مرحله انجام نشده است.
+- Binding با نام `DB` فقط در محیط `test` به دیتابیس مستقل `viran-d1-compat-test` اشاره می‌کند؛ Vitest آن را به‌صورت محلی و با `remoteBindings: false` اجرا می‌کند.
+- محیط پیش‌فرض و Production هیچ D1 binding ندارند. جزئیات مرزبندی در [سند اتصال D1](docs/architecture/d1-runtime-boundary.fa.md) آمده است.
+- برای توسعه، Node.js نسخه 20.11 یا جدیدتر لازم است.
+
+فرمان‌های پایه پس از نصب وابستگی‌ها:
+
+```bash
+npm install
+npm run cf-typegen
+npm run typecheck
+npm test
+npm run dev
+```
+
+فرمان `npm run deploy` صرفاً تعریف شده و در این مرحله اجرا نمی‌شود.
+
+## وضعیت
+
+- [x] اتصال مخزن خصوصی و تأیید دسترسی GitHub
+- [x] ایجاد شاخه توسعه
+- [x] ثبت تصمیم‌های پایه معماری
+- [ ] ممیزی کامل قابلیت‌ها و وابستگی‌های BPB
+- [ ] تثبیت مدل داده و قراردادهای API
+- [x] ایجاد اسکلت اولیه Worker و آزمون‌های runtime
+- [x] پیاده‌سازی هسته اولیه Failover اتمیک و آزمون چندمنبعی measured/commitment
+- [x] صف پایدار اعلان Failover با lease، retry، dead-letter و آزمون تحویل at-least-once
+- [x] Dispatcher اعلان با استخراج گیرندگان از RBAC و توقف امن در نبود Secret/گیرنده
+- [x] handler زمان‌بندی‌شده برای Dispatcher؛ بدون Cron فعال، Secret یا ارسال واقعی در این مرحله
+- [x] تدوین چک‌لیست و گیت‌های ایمنی محیط Production مستقل
+- [x] ایجاد migration اولیه نسخه‌دار از Schema یکپارچه
+- [x] آزمون اجرای migration اولیه روی D1 محلی Miniflare و بررسی Triggerهای حیاتی
+- [ ] سبزشدن کامل CI Runtime و ممیزی نهایی Production
+- [ ] اتصال امن D1 برای محیط عملیاتی و تثبیت لایه داده
+- [ ] پیاده‌سازی هسته و آزمون‌ها
+- [ ] پیاده‌سازی ربات تلگرام
+- [ ] پیاده‌سازی Worker Metering و مهاجرت
+- [ ] آزمون محدودیت‌ها و هزینه واقعی پلن‌های رایگان
+
+## اصول امنیت و کیفیت
+
+- عملیات مالی و ثبت مصرف باید اتمیک، قابل ممیزی و idempotent باشند.
+- توکن‌های Cloudflare فقط در لایه مدیریت حساب و به‌شکل رمزگذاری‌شده نگهداری شوند.
+- Worker مشتری نباید توکن API حساب Cloudflare را در اختیار داشته باشد.
+- مصرف هر دو جهت ترافیک باید شمرده شود؛ آمار تعداد درخواست Cloudflare جایگزین اندازه‌گیری بایت نیست.
+- هیچ ادعای پشتیبانی از UDP/WireGuard یا refresh خودکار کلاینت‌ها بدون آزمون واقعی پذیرفته نیست.
+- تغییرات مهم با تست و گزارش قابل بازتولید همراه می‌شوند.
+
+## مجوز
+
+مجوز نهایی این مخزن هنوز تعیین نشده است. پیش از انتقال یا اقتباس کد از مخزن BPB، تعهدات GPL-3.0، حفظ اعلان‌های حق نشر و سازگاری مجوز وابستگی‌ها باید رعایت و مستند شوند. خصوصی بودن مخزن به‌تنهایی تعهدات مجوز را حذف نمی‌کند.

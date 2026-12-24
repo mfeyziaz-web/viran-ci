@@ -1,0 +1,68 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "viran-worker-dev",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "env": {
+    "test": {
+      "name": "viran-worker-test",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "viran-local-core-test",
+          "database_id": "00000000-0000-0000-0000-000000000005"
+        },
+        {
+          "binding": "PRODUCTION_MIGRATION_DB",
+          "database_name": "viran-local-migration-test",
+          "database_id": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "binding": "SERVICE_TEST_DB",
+          "database_name": "viran-local-service-test",
+          "database_id": "00000000-0000-0000-0000-000000000002"
+        },
+        {
+          "binding": "ADMIN_BOOTSTRAP_TEST_DB",
+          "database_name": "viran-local-admin-bootstrap-test",
+          "database_id": "00000000-0000-0000-0000-000000000003"
+        },
+        {
+          "binding": "ADMIN_BOOTSTRAP_SERVICE_TEST_DB",
+          "database_name": "viran-local-admin-bootstrap-service-test",
+          "database_id": "00000000-0000-0000-0000-000000000004"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "QUOTA_LEDGER",
+            "class_name": "QuotaLedgerDO"
+          },
+          {
+            "name": "PROVISIONER_REPLAY",
+            "class_name": "ProvisionerReplayDO"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1-quota-ledger-test",
+          "new_sqlite_classes": [
+            "QuotaLedgerDO"
+          ]
+        },
+        {
+          "tag": "v2-provisioner-replay-test",
+          "new_sqlite_classes": [
+            "ProvisionerReplayDO"
+          ]
+        }
+      ]
+    }
+  }
+}
