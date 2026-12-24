@@ -11,6 +11,7 @@ import {
   renewConnection,
   revokeConnection,
   type ConnectionCommandIdentity,
+  type ConnectionCommandType,
   type ConnectionCoordinatorState,
   type ConnectionRecord,
   type ConnectionResult
@@ -219,7 +220,7 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
           receipt.payloadHash,
           receipt.connectionId,
           JSON.stringify(receipt.record),
-          record.createdAtMs
+          Date.now()
         );
       }
       return { ok: true, value: result.value, replayed: result.replayed };
@@ -272,8 +273,7 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
         }
         commands[row.command_id] = {
           commandId: row.command_id,
-          commandType: row.command_type as ConnectionRecord extends never ? never :
-            "reserve" | "activate" | "renew" | "begin_close" | "confirm_close" | "revoke" | "mark_uncertain",
+          commandType: row.command_type as ConnectionCommandType,
           payloadHash: row.payload_hash,
           connectionId: row.connection_id,
           result: "applied",
