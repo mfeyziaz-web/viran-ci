@@ -55,7 +55,24 @@ jobs:
       - name: Scan source snapshot for leaked secrets
         shell: bash
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE/source:/scan:ro" zricethezav/gitleaks:latest dir --redact --exit-code 1 /scan
+          set +e
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/source:/scan:ro" \
+            -v "$RUNNER_TEMP/gitleaks:/report" \
+            zricethezav/gitleaks:latest dir \
+            --redact --report-format json --report-path /report/findings.json \
+            --exit-code 1 /scan
+          scan_status=$?
+          set -e
+          if [[ -s "$RUNNER_TEMP/gitleaks/findings.json" ]]; then
+            echo "Sanitized finding metadata (secret values are not printed):"
+            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) description=\(.Description)"' \
+              "$RUNNER_TEMP/gitleaks/findings.json"
+          else
+            echo "Gitleaks did not produce a readable report."
+          fi
+          exit "$scan_status"
 
       - name: Copy project files into public repository
         shell: bash
