@@ -104,7 +104,7 @@ function validRequest(input: AdmissionSagaRequest): boolean {
     Number.isSafeInteger(input.nowMs) && input.nowMs >= 0 &&
     Number.isSafeInteger(input.pendingExpiresAtMs) && input.pendingExpiresAtMs > input.nowMs &&
     Number.isSafeInteger(input.fencingToken) && input.fencingToken > 0 &&
-    Number.isSafeInteger(input.grantIssuedAtMs) && input.grantIssuedAtMs >= input.nowMs &&
+    Number.isSafeInteger(input.grantIssuedAtMs) && input.grantIssuedAtMs === input.nowMs &&
     Number.isSafeInteger(input.grantExpiresAtMs) && input.grantExpiresAtMs > input.grantIssuedAtMs &&
     Number.isSafeInteger(input.grantReportingCutoffAtMs) &&
     input.grantReportingCutoffAtMs === input.grantExpiresAtMs + 600_000 &&
