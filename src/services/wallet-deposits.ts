@@ -179,7 +179,7 @@ export async function submitManualDeposit(
   }
 
   const result = await env.DB.prepare(`
-    INSERT INTO deposit_requests (
+    INSERT OR IGNORE INTO deposit_requests (
       id, user_id, wallet_id, amount_irr, currency_code, status,
       receipt_file_id, customer_note, created_at, updated_at
     )
@@ -192,13 +192,25 @@ export async function submitManualDeposit(
     input.requestedAt, input.requestedAt, input.userId, wallet.walletId, input.userId
   ).run();
 
-  if (result.meta.changes !== 1) {
-    const retry = await env.DB.prepare(
-      "SELECT id FROM deposit_requests WHERE id = ?"
-    ).bind(depositId).first<{ id: string }>();
-    if (!retry) throw new Error("deposit_submission_failed");
-  }
-  return { depositRequestId: depositId, status: "submitted" };
+  const persisted = await env.DB.prepare(`
+    SELECT id, user_id AS userId, wallet_id AS walletId, amount_irr AS amountIrr,
+           receipt_file_id AS receiptFileId, customer_note AS customerNote
+      FROM deposit_requests WHERE id = ?
+  `).bind(depositId).first<{
+    id: string; userId: string; walletId: string; amountIrr: number;
+    receiptFileId: string | null; customerNote: string | null;
+  }>();
+  if (!persisted) throw new Error("deposit_submission_failed");
+  const matches = persisted.userId === input.userId &&
+    persisted.walletId === wallet.walletId &&
+    persisted.amountIrr === input.amountIrr &&
+    persisted.receiptFileId === (input.receiptFileId ?? null) &&
+    persisted.customerNote === (input.customerNote?.trim() ?? null);
+  if (!matches) throw new Error("deposit_idempotency_conflict");
+  return {
+    depositRequestId: depositId,
+    status: result.meta.changes === 1 ? "submitted" : "already_submitted"
+  };
 }
 
 export async function reviewManualDeposit(
