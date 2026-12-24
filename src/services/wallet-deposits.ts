@@ -326,7 +326,7 @@ export async function reviewManualDeposit(
          )
       `).bind(input.actorUserId, input.requestedAt, input.reason.trim(),
         input.requestedAt, input.depositRequestId, input.actorUserId,
-        input.actorUserId, input.requestedAt, input.requestedAt),
+        input.requestedAt, input.requestedAt),
       env.DB.prepare(`
         INSERT INTO audit_logs
           (id, actor_user_id, action, target_type, target_id, reason, metadata_json, created_at)
