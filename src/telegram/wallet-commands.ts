@@ -93,11 +93,11 @@ async function reply(
 }
 
 function fileReference(message: TelegramWalletMessage): string | null {
-  const documentId = textValue(message.document?.file_id, 512);
+  const documentId = textValue(message.document?.file_id, 500);
   if (documentId) return `document:${documentId}`;
   const photos = Array.isArray(message.photo) ? message.photo : [];
   const photoId = photos.length
-    ? textValue(photos[photos.length - 1]?.file_id, 512)
+    ? textValue(photos[photos.length - 1]?.file_id, 500)
     : null;
   return photoId ? `photo:${photoId}` : null;
 }
