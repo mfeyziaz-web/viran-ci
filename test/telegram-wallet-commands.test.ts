@@ -56,14 +56,34 @@ describe("Telegram wallet commands", () => {
     });
   };
 
-  it("creates the customer and wallet on /start and returns the wallet balance", async () => {
+  it("creates the customer and wallet on /start and returns the active catalog", async () => {
     const id = telegramId();
+    const suffix = randomUUID();
+    const now = Date.now();
+    const productId = `start-catalog-product-${suffix}`;
+    const versionId = `start-catalog-version-${suffix}`;
+    const productName = `VIRAN start test ${suffix.slice(0, 8)}`;
+    await db.batch([
+      db.prepare(`
+        INSERT INTO products (id, code, name, description, status, created_at, updated_at)
+        VALUES (?, ?, ?, 'Telegram start catalog test', 'active', ?, ?)
+      `).bind(productId, `start-catalog-${suffix}`, productName, now, now),
+      db.prepare(`
+        INSERT INTO product_versions (
+          id, product_id, version_number, quota_bytes, duration_seconds,
+          price_irr, currency_code, display_quota_value, display_quota_unit,
+          status, created_at
+        ) VALUES (?, ?, 1, 1000000000, 86400, 125000, 'IRR', 1, 'GB', 'active', ?)
+      `).bind(versionId, productId, now)
+    ]);
     const handled = await handleTelegramWalletCommand(
       makeUpdate(id, 10001, "/start"), bindings, telegramFetch
     );
     expect(handled).toBe(true);
     expect(sent.at(-1)?.method).toBe("sendMessage");
     expect(sent.at(-1)?.payload.text).toContain("حساب VIRAN شما آماده است");
+    expect(sent.at(-1)?.payload.text).toContain(productName);
+    expect(sent.at(-1)?.payload.text).toContain("قیمت: ۱۲۵٬۰۰۰ ریال");
 
     const identity = await db.prepare(
       "SELECT user_id FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
