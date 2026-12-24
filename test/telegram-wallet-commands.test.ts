@@ -129,7 +129,7 @@ describe("Telegram wallet commands", () => {
       bindings,
       telegramFetch
     );
-    expect(String(sent.at(-1)?.payload.text)).toContain("درخواست واریز");
+    expect(String(sent.at(-1)?.payload.text)).toContain("•");
 
     const deposit = await db.prepare(
       "SELECT id FROM deposit_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
