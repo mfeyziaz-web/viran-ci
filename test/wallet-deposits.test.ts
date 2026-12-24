@@ -113,6 +113,31 @@ describe("wallet and manual deposit services", () => {
     expect(row?.status).toBe("submitted");
   });
 
+  it("does not accept a backdated review timestamp to revive an expired finance role", async () => {
+    const { customerId, financeId, now } = await seedUsers(true);
+    await env.SERVICE_TEST_DB.prepare(`
+      UPDATE user_roles SET assigned_at = ?, expires_at = ?
+       WHERE user_id = ? AND role_id = 'role-finance-v1'
+    `).bind(now - 10000, now - 1, financeId).run();
+
+    const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      userId: customerId, amountIrr: 64000, idempotencyKey: randomUUID(), requestedAt: now + 1
+    });
+    await expect(reviewManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      depositRequestId: deposit.depositRequestId,
+      actorUserId: financeId,
+      decision: "approve",
+      reason: "Verified transfer receipt",
+      idempotencyKey: randomUUID(),
+      requestedAt: now - 5000
+    })).rejects.toThrow("deposit_review_permission_denied");
+
+    const row = await env.SERVICE_TEST_DB.prepare(
+      "SELECT status FROM deposit_requests WHERE id = ?"
+    ).bind(deposit.depositRequestId).first<{ status: string }>();
+    expect(row?.status).toBe("submitted");
+  });
+
   it("approves a deposit with one balanced ledger posting and an idempotent audit trail", async () => {
     const { customerId, financeId, now } = await seedUsers(true);
     const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
