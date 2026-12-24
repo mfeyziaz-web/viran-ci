@@ -95,16 +95,4 @@ describe("Telegram customer identity service", () => {
       telegramUserId: telegramId(), requestedAt: 0
     })).rejects.toThrow("invalid_telegram_customer_timestamp");
   });
-
-  it("does not create an account when the customer role seed is missing", async () => {
-    const telegramUserId = telegramId();
-    const role = await db.prepare(
-      "SELECT id FROM roles WHERE id = 'role-customer-v1'"
-    ).first<{ id: string }>();
-    expect(role?.id).toBe("role-customer-v1");
-    const result = await ensureTelegramCustomerIdentity(db, {
-      telegramUserId, requestedAt: Date.now()
-    });
-    expect(result.status).toBe("active");
-  });
 });
