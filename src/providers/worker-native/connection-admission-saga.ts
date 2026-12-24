@@ -126,7 +126,7 @@ function quotaMatches(
   state: QuotaLedgerState | null,
   input: AdmissionSagaRequest
 ): QuotaAdmission | null {
-  if (!state) return null;
+  if (!state || state.status !== "active" || state.subscriptionId !== input.subscriptionId) return null;
   const session = state.sessions[input.quotaSessionId];
   const grant = state.grants[input.grantId];
   if (!session || !grant ||
