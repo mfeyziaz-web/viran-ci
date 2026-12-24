@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  abortPendingConnection,
   activateConnection,
   beginConnectionClose,
   confirmConnectionClose,
@@ -35,6 +36,8 @@ type ConnectionRow = {
   fencing_token: number;
   close_evidence_id: string | null;
   closed_at_ms: number | null;
+  abort_evidence_id: string | null;
+  aborted_at_ms: number | null;
 };
 
 type CommandRow = {
@@ -50,6 +53,7 @@ type PublicResult<T> =
   | { ok: false; code: string };
 
 type ReserveInput = Omit<Parameters<typeof reserveConnection>[1], "workerId">;
+type AbortPendingInput = Parameters<typeof abortPendingConnection>[1];
 type ActivateInput = Parameters<typeof activateConnection>[1];
 type RenewInput = Parameters<typeof renewConnection>[1];
 type BeginCloseInput = Parameters<typeof beginConnectionClose>[1];
@@ -91,7 +95,7 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
           source_instance_id TEXT NOT NULL,
           measurement_epoch TEXT NOT NULL,
           state TEXT NOT NULL CHECK (state IN (
-            'pending','active','closing','uncertain','revoked','closed'
+            'pending','active','closing','uncertain','revoked','closed','aborted'
           )),
           created_at_ms INTEGER NOT NULL,
           pending_expires_at_ms INTEGER NOT NULL,
@@ -99,7 +103,9 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
           last_renewed_at_ms INTEGER,
           fencing_token INTEGER NOT NULL CHECK (fencing_token > 0),
           close_evidence_id TEXT,
-          closed_at_ms INTEGER
+          closed_at_ms INTEGER,
+          abort_evidence_id TEXT,
+          aborted_at_ms INTEGER
         ) STRICT
       `);
       sql.exec(
@@ -139,6 +145,10 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
       ...input,
       workerId: this.workerId
     }));
+  }
+
+  async abortPending(input: AbortPendingInput): Promise<PublicResult<ConnectionRecord>> {
+    return this.apply(input, state => abortPendingConnection(state, input));
   }
 
   async activate(input: ActivateInput): Promise<PublicResult<ConnectionRecord>> {
@@ -233,7 +243,8 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
       `SELECT connection_id, worker_id, assignment_id, subscription_id,
               quota_session_id, source_instance_id, measurement_epoch, state,
               created_at_ms, pending_expires_at_ms, lease_expires_at_ms,
-              last_renewed_at_ms, fencing_token, close_evidence_id, closed_at_ms
+              last_renewed_at_ms, fencing_token, close_evidence_id, closed_at_ms,
+              abort_evidence_id, aborted_at_ms
          FROM connection_records`
     ).toArray();
 
@@ -253,7 +264,9 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
         lastRenewedAtMs: row.last_renewed_at_ms,
         fencingToken: row.fencing_token,
         closeEvidenceId: row.close_evidence_id,
-        closedAtMs: row.closed_at_ms
+        closedAtMs: row.closed_at_ms,
+        abortEvidenceId: row.abort_evidence_id,
+        abortedAtMs: row.aborted_at_ms
       };
     }
 
@@ -290,14 +303,16 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
          connection_id, worker_id, assignment_id, subscription_id, quota_session_id,
          source_instance_id, measurement_epoch, state, created_at_ms,
          pending_expires_at_ms, lease_expires_at_ms, last_renewed_at_ms,
-         fencing_token, close_evidence_id, closed_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         fencing_token, close_evidence_id, closed_at_ms, abort_evidence_id, aborted_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(connection_id) DO UPDATE SET
          state = excluded.state,
          lease_expires_at_ms = excluded.lease_expires_at_ms,
          last_renewed_at_ms = excluded.last_renewed_at_ms,
          close_evidence_id = excluded.close_evidence_id,
-         closed_at_ms = excluded.closed_at_ms`,
+         closed_at_ms = excluded.closed_at_ms,
+         abort_evidence_id = excluded.abort_evidence_id,
+         aborted_at_ms = excluded.aborted_at_ms`,
       record.connectionId,
       record.workerId,
       record.assignmentId,
@@ -312,7 +327,9 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
       record.lastRenewedAtMs,
       record.fencingToken,
       record.closeEvidenceId,
-      record.closedAtMs
+      record.closedAtMs,
+      record.abortEvidenceId,
+      record.abortedAtMs
     );
   }
 }
