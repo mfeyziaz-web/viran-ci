@@ -246,7 +246,7 @@ export async function handleTelegramWebhook(
   }
 
   const ownerTelegramId = bindings.VIRAN_BOOTSTRAP_ADMIN_TELEGRAM_ID;
-  if (!ownerTelegramId || !/^\\d{1,16}$/.test(ownerTelegramId) ||
+  if (!ownerTelegramId || !/^\d{1,16}$/.test(ownerTelegramId) ||
       !Number.isSafeInteger(Number(ownerTelegramId)) || Number(ownerTelegramId) <= 0 ||
       String(Number(ownerTelegramId)) !== ownerTelegramId) {
     return response(503, { error: "service_unavailable" });
