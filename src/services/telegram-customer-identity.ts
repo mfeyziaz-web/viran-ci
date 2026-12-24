@@ -39,7 +39,7 @@ async function stableId(prefix: string, value: string): Promise<string> {
   const hex = Array.from(new Uint8Array(digest), byte =>
     byte.toString(16).padStart(2, "0")
   ).join("");
-  return \`\${prefix}-\${hex.slice(0, 40)}\`;
+  return `${prefix}-${hex.slice(0, 40)}`;
 }
 
 /**
@@ -65,7 +65,7 @@ export async function ensureTelegramCustomerIdentity(
   const roleAssignmentId = await stableId("ur-customer-telegram", input.telegramUserId);
 
   await db.batch([
-    db.prepare(\`
+    db.prepare(`
       INSERT OR IGNORE INTO users (id, display_name, status, created_at, updated_at)
       SELECT ?, ?, 'active', ?, ?
        WHERE EXISTS (SELECT 1 FROM roles WHERE id = ? AND code = 'customer')
@@ -73,9 +73,9 @@ export async function ensureTelegramCustomerIdentity(
            SELECT 1 FROM user_identities
             WHERE provider = 'telegram' AND provider_user_id = ?
          )
-    \`).bind(userId, displayName, input.requestedAt, input.requestedAt,
+    `).bind(userId, displayName, input.requestedAt, input.requestedAt,
       CUSTOMER_ROLE_ID, input.telegramUserId),
-    db.prepare(\`
+    db.prepare(`
       INSERT OR IGNORE INTO user_identities (
         id, user_id, provider, provider_user_id, username, first_name,
         last_name, is_primary, created_at, last_seen_at
@@ -86,9 +86,9 @@ export async function ensureTelegramCustomerIdentity(
            SELECT 1 FROM user_identities
             WHERE provider = 'telegram' AND provider_user_id = ?
          )
-    \`).bind(identityId, userId, input.telegramUserId, username, firstName,
+    `).bind(identityId, userId, input.telegramUserId, username, firstName,
       lastName, input.requestedAt, input.requestedAt, userId, input.telegramUserId),
-    db.prepare(\`
+    db.prepare(`
       INSERT OR IGNORE INTO user_roles (
         id, user_id, role_id, assigned_by, assigned_at, expires_at, revoked_at
       )
@@ -97,9 +97,9 @@ export async function ensureTelegramCustomerIdentity(
         JOIN users u ON u.id = ui.user_id AND u.status = 'active'
        WHERE ui.provider = 'telegram' AND ui.provider_user_id = ?
          AND EXISTS (SELECT 1 FROM roles WHERE id = ? AND code = 'customer')
-    \`).bind(roleAssignmentId, CUSTOMER_ROLE_ID, input.requestedAt,
+    `).bind(roleAssignmentId, CUSTOMER_ROLE_ID, input.requestedAt,
       input.telegramUserId, CUSTOMER_ROLE_ID),
-    db.prepare(\`
+    db.prepare(`
       UPDATE user_identities
          SET username = COALESCE(?, username), first_name = COALESCE(?, first_name),\n             last_name = COALESCE(?, last_name), last_seen_at = ?
        WHERE provider = 'telegram' AND provider_user_id = ?
@@ -107,10 +107,10 @@ export async function ensureTelegramCustomerIdentity(
            SELECT 1 FROM users u
             WHERE u.id = user_identities.user_id AND u.status = 'active'
          )
-    \`).bind(username, firstName, lastName, input.requestedAt, input.telegramUserId)
+    `).bind(username, firstName, lastName, input.requestedAt, input.telegramUserId)
   ]);
 
-  const resolved = await db.prepare(\`
+  const resolved = await db.prepare(`
     SELECT u.id AS userId, u.display_name AS displayName
       FROM user_identities ui
       JOIN users u ON u.id = ui.user_id
@@ -121,7 +121,7 @@ export async function ensureTelegramCustomerIdentity(
        AND ur.revoked_at IS NULL
        AND (ur.expires_at IS NULL OR ur.expires_at > ?)
      LIMIT 1
-  \`).bind(CUSTOMER_ROLE_ID, input.telegramUserId, input.requestedAt).first<{
+  `).bind(CUSTOMER_ROLE_ID, input.telegramUserId, input.requestedAt).first<{
     userId: string;
     displayName: string | null;
   }>();
@@ -135,12 +135,12 @@ export async function ensureTelegramCustomerIdentity(
     };
   }
 
-  const linked = await db.prepare(\`
+  const linked = await db.prepare(`
     SELECT u.status AS status
       FROM user_identities ui
       JOIN users u ON u.id = ui.user_id
      WHERE ui.provider = 'telegram' AND ui.provider_user_id = ?
-  \`).bind(input.telegramUserId).first<{ status: string }>();
+  `).bind(input.telegramUserId).first<{ status: string }>();
 
   if (linked?.status === "suspended" || linked?.status === "closed") {
     throw new Error("telegram_customer_account_unavailable");
