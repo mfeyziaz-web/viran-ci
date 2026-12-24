@@ -82,6 +82,7 @@ jobs:
           rsync -a --delete \
             --exclude='.git/' \
             --exclude='.github/' \
+            --exclude='.gitleaks.toml' \
             --exclude='.env' \
             --exclude='.env.*' \
             --exclude='.dev.vars' \
