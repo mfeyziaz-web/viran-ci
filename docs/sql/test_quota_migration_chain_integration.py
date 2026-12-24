@@ -1642,3 +1642,33 @@ class QuotaMigrationChainIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_commerce_provisioning_intake_jobs_are_durable_and_fenced(self):
+        columns = {row[1] for row in self.db.execute(
+            "PRAGMA table_info(commerce_provisioning_jobs)"
+        )}
+        self.assertTrue({
+            "id", "order_id", "order_item_id", "subscription_id",
+            "outbox_event_id", "idempotency_key", "status", "attempt_count",
+            "available_at", "locked_until", "lock_token", "claimed_at",
+            "completed_at", "last_error_code",
+        }.issubset(columns))
+        indexes = {row[1] for row in self.db.execute(
+            "PRAGMA index_list(commerce_provisioning_jobs)"
+        )}
+        self.assertTrue({
+            "idx_commerce_provisioning_jobs_ready",
+            "idx_commerce_provisioning_jobs_order",
+            "idx_commerce_provisioning_jobs_event",
+        }.issubset(indexes))
+        triggers = {row[0] for row in self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'"
+        )}
+        self.assertTrue({
+            "trg_commerce_provisioning_job_claim_guard",
+            "trg_commerce_provisioning_job_reclaim_guard",
+            "trg_commerce_provisioning_job_transition_guard",
+            "trg_commerce_provisioning_job_identity_immutable",
+            "trg_commerce_provisioning_job_no_delete",
+        }.issubset(triggers))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
