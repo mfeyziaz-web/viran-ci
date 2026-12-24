@@ -304,6 +304,7 @@ export async function reviewManualDeposit(
            SET status = 'rejected', reviewed_by = ?, reviewed_at = ?,
                rejection_reason = ?, updated_at = ?
          WHERE id = ? AND status = 'under_review'
+           AND reviewed_by = ?
            AND EXISTS (
            SELECT 1
              FROM users u
@@ -318,7 +319,7 @@ export async function reviewManualDeposit(
               AND p.code = 'finance.deposits.review'
          )
       `).bind(input.actorUserId, input.requestedAt, input.reason.trim(),
-        input.requestedAt, input.depositRequestId, input.actorUserId,
+        input.requestedAt, input.depositRequestId, input.actorUserId, input.actorUserId,
         authorizationAt, authorizationAt),
       env.DB.prepare(`
         INSERT INTO audit_logs
@@ -329,7 +330,8 @@ export async function reviewManualDeposit(
         JSON.stringify({ idempotency_key: input.idempotencyKey, request_hash: requestHash, decision: "reject" }),
         input.requestedAt, input.depositRequestId)
     ]);
-    if (results.length !== 3 || results[1]?.meta.changes !== 1 || results[2]?.meta.changes !== 1) {
+    if (results.length !== 3 || results[0]?.meta.changes !== 1 ||
+        results[1]?.meta.changes !== 1 || results[2]?.meta.changes !== 1) {
       throw new Error("deposit_rejection_not_applied");
     }
     return { depositRequestId: input.depositRequestId, status: "rejected" };
