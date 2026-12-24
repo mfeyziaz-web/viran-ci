@@ -41,7 +41,7 @@ export interface TelegramWalletCommandBindings {
 }
 
 const MAX_TELEGRAM_ID = Number.MAX_SAFE_INTEGER;
-const MAX_IRR = Number.MAX_SAFE_INTEGER;
+const MAX_TOMAN = Math.floor(Number.MAX_SAFE_INTEGER / 10);
 
 function textValue(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
@@ -75,7 +75,7 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
       safeCatalogLabel(product.name),
       `حجم: ${new Intl.NumberFormat("fa-IR").format(product.displayQuotaValue)} ${product.displayQuotaUnit}`,
       `مدت: ${formatDuration(product.durationSeconds)}`,
-      `قیمت: ${new Intl.NumberFormat("fa-IR").format(product.priceIrr)} ریال`
+      `قیمت: ${formatToman(product.priceIrr)} تومان`
     );
   }
   return lines.join("\n").slice(0, 3000);
@@ -237,7 +237,7 @@ export async function handleTelegramWalletCommand(
         }
       }
       await reply(token, chat.id,
-        `${greeting}موجودی کیف پول: ${formatIrr(wallet.balanceIrr)}\\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\\n\\nبرای راهنما /help را بفرست.`,
+        `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\\n\\nبرای راهنما /help را بفرست.`,
         telegramFetch);
       return true;
     }
@@ -246,7 +246,7 @@ export async function handleTelegramWalletCommand(
       const amount = parseAmount(parts[1]);
       if (amount === null) {
         await reply(token, chat.id,
-          "فرمت صحیح: /deposit مبلغ توضیح\nمثال: /deposit 250000 واریز بانکی",
+          "فرمت صحیح: /deposit مبلغ توضیح\nمثال: /deposit 250000 واریز بانکی (تومان)",
           telegramFetch);
         return true;
       }
@@ -259,14 +259,14 @@ export async function handleTelegramWalletCommand(
       const receiptFileId = fileReference(message);
       const result = await submitManualDeposit({ DB: bindings.DB }, {
         userId: customer.userId,
-        amountIrr: amount,
+        amountIrr: amount * 10,
         idempotencyKey: `telegram-update-${updateId}`,
         requestedAt: now,
         receiptFileId,
         customerNote: note
       });
       await reply(token, chat.id,
-        `درخواست واریز ثبت شد.\nشناسه: ${result.depositRequestId}\nمبلغ: ${formatIrr(amount)}\nوضعیت: در انتظار بررسی مالی`,
+        `درخواست واریز ثبت شد.\nشناسه: ${result.depositRequestId}\nمبلغ: ${formatToman(amount * 10)}\nوضعیت: در انتظار بررسی مالی`,
         telegramFetch);
       return true;
     }
@@ -275,7 +275,7 @@ export async function handleTelegramWalletCommand(
       const deposits = await listCustomerDepositRequests(bindings.DB, customer.userId, 5);
       const output = deposits.length
         ? deposits.map(item =>
-            `• ${item.id}\n  ${formatIrr(item.amountIrr)} — ${item.status}${item.receiptAttached ? " — رسید ثبت شده" : ""}`
+            `• ${item.id}\n  ${formatToman(item.amountIrr)} — ${item.status}${item.receiptAttached ? " — رسید ثبت شده" : ""}`
           ).join("\n")
         : "هنوز درخواست واریزی ثبت نکرده‌ای.";
       await reply(token, chat.id, output, telegramFetch);
@@ -312,7 +312,7 @@ export async function handleTelegramWalletCommand(
       await telegramCall(token, method, {
         chat_id: chat.id,
         [mediaField]: fileId,
-        caption: `رسید درخواست ${receipt.depositRequestId} — ${formatIrr(receipt.amountIrr)}`
+        caption: `رسید درخواست ${receipt.depositRequestId} — ${formatToman(receipt.amountIrr)}`
       }, telegramFetch);
       return true;
     }
