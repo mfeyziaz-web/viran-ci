@@ -75,7 +75,7 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
       safeCatalogLabel(product.name),
       `حجم: ${new Intl.NumberFormat("fa-IR").format(product.displayQuotaValue)} ${product.displayQuotaUnit}`,
       `مدت: ${formatDuration(product.durationSeconds)}`,
-      `قیمت: ${formatToman(product.priceIrr)} تومان`
+      `قیمت: ${formatToman(product.priceIrr)}`
     );
   }
   return lines.join("\n").slice(0, 3000);
