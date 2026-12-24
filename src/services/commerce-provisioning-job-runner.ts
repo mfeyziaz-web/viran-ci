@@ -1,5 +1,6 @@
 export interface CommerceProvisioningJobRunnerOptions {
   now: number;
+  jobId?: string;
   leaseMs?: number;
 }
 
@@ -64,7 +65,8 @@ export async function claimNextCommerceProvisioningJob(
            updated_at = ?
      WHERE id = (
        SELECT id FROM commerce_provisioning_jobs
-        WHERE ((status IN ('queued','retry') AND available_at <= ?)
+        WHERE (? IS NULL OR id = ?)
+          AND ((status IN ('queued','retry') AND available_at <= ?)
             OR (status = 'processing' AND locked_until <= ?))
         ORDER BY available_at ASC, created_at ASC, id ASC
         LIMIT 1
@@ -74,6 +76,7 @@ export async function claimNextCommerceProvisioningJob(
     RETURNING id, attempt_count AS attemptCount
   `).bind(
     now, now + leaseMs, lockToken, now,
+    options.jobId ?? null, options.jobId ?? null,
     now, now, now, now
   ).first<{ id: string; attemptCount: number }>();
 
