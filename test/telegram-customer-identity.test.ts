@@ -84,6 +84,23 @@ describe("Telegram customer identity service", () => {
     expect(count?.count).toBe(1);
   });
 
+  it("does not resolve a customer role before its assigned_at time", async () => {
+    const telegramUserId = telegramId();
+    const linked = await ensureTelegramCustomerIdentity(db, {
+      telegramUserId, firstName: "Future role", requestedAt: Date.now()
+    });
+    const futureStart = Date.now() + 60_000;
+    await db.prepare(`
+      UPDATE user_roles
+         SET assigned_at = ?
+       WHERE user_id = ? AND role_id = 'role-customer-v1'
+    `).bind(futureStart, linked.userId).run();
+
+    await expect(ensureTelegramCustomerIdentity(db, {
+      telegramUserId, firstName: "Future role", requestedAt: futureStart - 1
+    })).rejects.toThrow("telegram_customer_role_unavailable");
+  });
+
   it("rejects malformed Telegram identities and timestamps", async () => {
     await expect(ensureTelegramCustomerIdentity(db, {
       telegramUserId: "000123", requestedAt: Date.now()
