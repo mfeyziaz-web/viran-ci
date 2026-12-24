@@ -83,7 +83,7 @@ describe("Telegram wallet commands", () => {
     expect(sent.at(-1)?.method).toBe("sendMessage");
     expect(sent.at(-1)?.payload.text).toContain("حساب VIRAN شما آماده است");
     expect(sent.at(-1)?.payload.text).toContain(productName);
-    expect(sent.at(-1)?.payload.text).toContain("قیمت: ۱۲۵٬۰۰۰ ریال");
+    expect(sent.at(-1)?.payload.text).toContain("قیمت: ۱۲٬۵۰۰ تومان");
 
     const identity = await db.prepare(
       "SELECT user_id FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
@@ -116,7 +116,7 @@ describe("Telegram wallet commands", () => {
       amountIrr: number; receiptFileId: string; customerNote: string; status: string;
     }>();
     expect(row).toEqual({
-      amountIrr: 125000,
+      amountIrr: 1250000,
       receiptFileId: "photo:large-photo",
       customerNote: "انتقال بانکی",
       status: "submitted"
@@ -164,7 +164,7 @@ describe("Telegram wallet commands", () => {
     const balance = await db.prepare(
       "SELECT cached_balance_irr AS balance FROM wallets WHERE user_id = ?"
     ).bind(customerIdentity?.user_id).first<{ balance: number }>();
-    expect(balance?.balance).toBe(45000);
+    expect(balance?.balance).toBe(450000);
 
     await db.prepare(
       "UPDATE deposit_requests SET receipt_file_id = 'photo:finance-view-photo' WHERE id = ?"
