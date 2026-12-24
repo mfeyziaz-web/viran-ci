@@ -177,6 +177,11 @@ function publicErrorMessage(error: unknown): string {
   if (code === "checkout_product_unavailable") return "این بسته دیگر فعال یا قابل فروش نیست.";
   if (code === "checkout_free_product_not_supported") return "خرید بسته رایگان فعلاً از این مسیر پشتیبانی نمی‌شود.";
   if (code === "checkout_idempotency_conflict") return "شناسه خرید قبلاً برای بسته دیگری استفاده شده است.";
+  if (code === "checkout_wallet_unavailable") return "کیف پول شما فعال نیست؛ برای پیگیری با پشتیبانی تماس بگیرید.";
+  if (code === "checkout_not_applied" || code === "checkout_order_not_paid" ||
+      code === "checkout_existing_order_not_paid" || code === "checkout_provision_event_missing") {
+    return "خرید به‌طور کامل ثبت نشد؛ موجودی را بررسی کنید و در صورت تداوم مشکل با پشتیبانی تماس بگیرید.";
+  }
   return "انجام عملیات ممکن نشد. لطفاً دوباره تلاش کنید.";
 }
 
