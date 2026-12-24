@@ -1,0 +1,22 @@
+title = "VIRAN snapshot secret scanning"
+
+[[allowlists]]
+description = "Exact synthetic UUID used only as credential test identity"
+condition = "AND"
+paths = ['''(^|/)test/credential-crypto\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*credentialUserId: "123e4567-e89b-12d3-a456-426614174000",\s*$''']
+
+[[allowlists]]
+description = "RFC 6455 public example WebSocket key in handshake test"
+condition = "AND"
+paths = ['''(^|/)test/worker-native-websocket-handshake\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*"sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",\s*$''']
+
+[[allowlists]]
+description = "Intentionally malformed WebSocket key used only in validation test"
+condition = "AND"
+paths = ['''(^|/)test/worker-native-websocket-handshake\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*websocketRequest\(\{ "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ=A" \}\)\s*$''']
