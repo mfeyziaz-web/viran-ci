@@ -145,6 +145,30 @@ function quotaMatches(
   return { session, grant };
 }
 
+function quotaCompensationMatches(
+  state: QuotaLedgerState | null,
+  input: AdmissionSagaRequest
+): boolean {
+  if (!state || state.subscriptionId !== input.subscriptionId) return false;
+  const session = state.sessions[input.quotaSessionId];
+  const grant = state.grants[input.grantId];
+  return !!session && !!grant &&
+    session.assignmentId === input.assignmentId &&
+    session.workerId === input.workerId &&
+    session.sourceInstanceId === input.sourceInstanceId &&
+    session.measurementEpoch === input.measurementEpoch &&
+    session.status === "uncertain" &&
+    grant.sessionId === input.quotaSessionId &&
+    grant.sequence === 1 &&
+    grant.requestedBytes === input.requestedBytes &&
+    grant.issuedAtMs === input.grantIssuedAtMs &&
+    grant.expiresAtMs === input.grantExpiresAtMs &&
+    grant.reportingCutoffAtMs === input.grantReportingCutoffAtMs &&
+    grant.status === "uncertain" &&
+    grant.reportId === null &&
+    grant.reportedBytes === null;
+}
+
 async function abortPending(
   coordinator: ConnectionAdmissionCoordinator,
   input: AdmissionSagaRequest,
@@ -244,11 +268,16 @@ export async function admitConnection(
     return { status: "uncertain", stage: "quota_read_before_admit", code: "quota_state_unknown" };
   }
   const existingAdmission = quotaMatches(quotaState, input);
+  const existingCompensation = quotaCompensationMatches(quotaState, input);
 
   if (current.state === "active") {
     return existingAdmission
       ? { status: "admitted", connection: current, quota: existingAdmission, replayed: true }
       : { status: "uncertain", stage: "active_without_matching_quota", code: "active_quota_mismatch" };
+  }
+
+  if (existingCompensation) {
+    return abortPending(coordinator, input, "quota_compensation_replayed");
   }
 
   if (quotaState?.sessions[input.quotaSessionId] || quotaState?.grants[input.grantId]) {
