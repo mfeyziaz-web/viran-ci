@@ -56,6 +56,15 @@ describe("Telegram wallet commands", () => {
     });
   };
 
+  it("documents the wallet purchase command in /help", async () => {
+    const id = telegramId();
+    const handled = await handleTelegramWalletCommand(
+      makeUpdate(id, 10000, "/help"), bindings, telegramFetch
+    );
+    expect(handled).toBe(true);
+    expect(String(sent.at(-1)?.payload.text)).toContain("/buy کد_بسته");
+  });
+
   it("creates the customer and wallet on /start and returns the active catalog", async () => {
     const id = telegramId();
     const suffix = randomUUID();
@@ -93,6 +102,70 @@ describe("Telegram wallet commands", () => {
       "SELECT cached_balance_irr FROM wallets WHERE user_id = ? AND currency_code = 'IRR'"
     ).bind(identity?.user_id).first<{ cached_balance_irr: number }>();
     expect(wallet?.cached_balance_irr).toBe(0);
+  });
+
+  it("buys an active catalog product from the wallet through /buy", async () => {
+    const customerTelegramId = telegramId();
+    const financeTelegramId = telegramId();
+    const suffix = randomUUID();
+    const now = Date.now();
+    const productId = "telegram-buy-product-" + suffix;
+    const productCode = "telegram-buy-" + suffix.slice(0, 8);
+    await db.batch([
+      db.prepare(`
+        INSERT INTO products (id, code, name, description, status, created_at, updated_at)
+        VALUES (?, ?, 'Telegram Buy Test', 'Wallet checkout integration', 'active', ?, ?)
+      `).bind(productId, productCode, now, now),
+      db.prepare(`
+        INSERT INTO product_versions (
+          id, product_id, version_number, quota_bytes, duration_seconds,
+          price_irr, currency_code, display_quota_value, display_quota_unit,
+          status, valid_from, created_at
+        ) VALUES (?, ?, 1, 2000000000, 2592000, 100000, 'IRR', 2, 'GB',
+                  'active', ?, ?)
+      `).bind("telegram-buy-version-" + suffix, productId, now - 1000, now)
+    ]);
+
+    await handleTelegramWalletCommand(
+      makeUpdate(customerTelegramId, 12001, "/deposit 20000 funding"),
+      bindings, telegramFetch
+    );
+    const customer = await db.prepare(
+      "SELECT user_id AS userId FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
+    ).bind(String(customerTelegramId)).first<{ userId: string }>();
+    const deposit = await db.prepare(
+      "SELECT id FROM deposit_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
+    ).bind(customer?.userId).first<{ id: string }>();
+    if (!deposit) throw new Error("telegram_buy_deposit_missing");
+
+    await seedFinance(financeTelegramId);
+    await handleTelegramWalletCommand(
+      makeUpdate(financeTelegramId, 12002, `/approve ${deposit.id} receipt verified`),
+      bindings, telegramFetch
+    );
+
+    await handleTelegramWalletCommand(
+      makeUpdate(customerTelegramId, 12003, `/buy ${productCode}`),
+      bindings, telegramFetch
+    );
+    expect(String(sent.at(-1)?.payload.text)).toContain("خرید با موفقیت ثبت شد");
+    expect(String(sent.at(-1)?.payload.text)).toContain("۱۰٬۰۰۰ تومان");
+
+    const result = await db.prepare(`
+      SELECT o.status, o.total_irr AS totalIrr, w.cached_balance_irr AS balance,
+             (SELECT COUNT(*) FROM outbox_events e
+               WHERE e.aggregate_id = o.id
+                 AND e.event_type = 'subscription.provision.requested') AS provisionEvents
+        FROM orders o
+        JOIN wallets w ON w.user_id = o.customer_user_id
+       WHERE o.customer_user_id = ? AND o.status = 'paid'
+       ORDER BY o.created_at DESC LIMIT 1
+    `).bind(customer?.userId).first<{
+      status: string; totalIrr: number; balance: number; provisionEvents: number;
+    }>();
+    expect(result).toEqual({
+      status: "paid", totalIrr: 100000, balance: 100000, provisionEvents: 1
+    });
   });
 
   it("accepts Persian-digit deposits with a Telegram photo receipt", async () => {
