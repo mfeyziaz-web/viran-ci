@@ -56,6 +56,15 @@ describe("Telegram wallet commands", () => {
     });
   };
 
+  it("documents the wallet purchase command in /help", async () => {
+    const id = telegramId();
+    const handled = await handleTelegramWalletCommand(
+      makeUpdate(id, 10000, "/help"), bindings, telegramFetch
+    );
+    expect(handled).toBe(true);
+    expect(String(sent.at(-1)?.payload.text)).toContain("/buy کد_بسته");
+  });
+
   it("creates the customer and wallet on /start and returns the active catalog", async () => {
     const id = telegramId();
     const suffix = randomUUID();
