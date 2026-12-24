@@ -81,8 +81,12 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
   return lines.join("\n").slice(0, 3000);
 }
 
-function formatIrr(value: number): string {
-  return `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ریال`;
+function formatToman(amountIrr: number): string {
+  const toman = amountIrr / 10;
+  return `${new Intl.NumberFormat("fa-IR", {
+    minimumFractionDigits: Number.isInteger(toman) ? 0 : 1,
+    maximumFractionDigits: 1
+  }).format(toman)} تومان`;
 }
 
 function parseAmount(value: string | undefined): number | null {
@@ -196,7 +200,7 @@ export async function handleTelegramWalletCommand(
 
   if (command === "/help") {
     await reply(token, chat.id,
-      "فرمان‌ها:\n/start — شروع و ساخت حساب\n/wallet — موجودی کیف پول\n/deposit مبلغ توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\n/mydeposits — وضعیت واریزهای من\n\nفرمان‌های مالی:\n/deposits — صف درخواست‌های واریز\n/receipt شناسه — دریافت رسید\n/approve شناسه توضیح — تأیید واریز\n/reject شناسه توضیح — رد واریز",
+      "فرمان‌ها:\n/start — شروع و ساخت حساب\n/wallet — موجودی کیف پول\n/deposit مبلغ‌به‌تومان توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\n/mydeposits — وضعیت واریزهای من\n\nفرمان‌های مالی:\n/deposits — صف درخواست‌های واریز\n/receipt شناسه — دریافت رسید\n/approve شناسه توضیح — تأیید واریز\n/reject شناسه توضیح — رد واریز",
       telegramFetch);
     return true;
   }
@@ -246,7 +250,7 @@ export async function handleTelegramWalletCommand(
       const amount = parseAmount(parts[1]);
       if (amount === null) {
         await reply(token, chat.id,
-          "فرمت صحیح: /deposit مبلغ توضیح\nمثال: /deposit 250000 واریز بانکی (تومان)",
+          "فرمت صحیح: /deposit مبلغ توضیح\nمثال: /deposit 250000 واریز بانکی (مبلغ به تومان)",
           telegramFetch);
         return true;
       }
@@ -286,7 +290,7 @@ export async function handleTelegramWalletCommand(
       const queue = await listFinanceDepositQueue(bindings.DB, customer.userId, now, 10);
       const output = queue.length
         ? queue.map(item =>
-            `• ${item.id}\n  ${formatIrr(item.amountIrr)} — ${item.customerName ?? "مشتری"} — ${item.status}${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}${item.customerNote ? `\n  توضیح: ${item.customerNote.slice(0, 120)}` : ""}`
+            `• ${item.id}\n  ${formatToman(item.amountIrr)} — ${item.customerName ?? "مشتری"} — ${item.status}${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}${item.customerNote ? `\n  توضیح: ${item.customerNote.slice(0, 120)}` : ""}`
           ).join("\n")
         : "درخواست واریز در انتظار بررسی وجود ندارد.";
       await reply(token, chat.id, output, telegramFetch);
