@@ -92,6 +92,7 @@ class MemoryQuotaLedger implements ConnectionAdmissionQuotaLedger {
   state: QuotaLedgerState;
   throwAdmit = false;
   throwRead = false;
+  throwCloseAfterCommit = false;
 
   constructor(limitBytes = 10_000) {
     this.state = createQuotaLedger("subscription-saga-0001", limitBytes, NOW + 3_600_000);
@@ -112,6 +113,7 @@ class MemoryQuotaLedger implements ConnectionAdmissionQuotaLedger {
   async closeSession(sessionId: string): Promise<QuotaResult<QuotaSession>> {
     const result = closeQuotaSession(this.state, sessionId);
     if (result.ok) this.state = result.state;
+    if (this.throwCloseAfterCommit) throw new Error("simulated lost close response");
     return result;
   }
 }
@@ -196,6 +198,26 @@ describe("trusted pre-Relay Connection Admission Saga", () => {
     expect(coordinator.state.connections[input.connectionId]?.state).toBe("aborted");
     expect(ledger.state.sessions[input.quotaSessionId]?.status).toBe("uncertain");
     expect(ledger.state.grants[input.grantId]?.status).toBe("uncertain");
+    expect(ledger.state.reservedBytes).toBe(input.requestedBytes);
+  });
+
+  it("retries an uncertain quota compensation and then safely aborts the pending slot", async () => {
+    const input = request();
+    const coordinator = new MemoryCoordinator(input.workerId);
+    coordinator.failActivation = true;
+    const ledger = new MemoryQuotaLedger();
+    ledger.throwCloseAfterCommit = true;
+
+    const first = await admitConnection(coordinator, ledger, input);
+    expect(first).toMatchObject({ status: "uncertain", stage: "quota_compensation" });
+    expect(coordinator.state.connections[input.connectionId]?.state).toBe("pending");
+    expect(ledger.state.sessions[input.quotaSessionId]?.status).toBe("uncertain");
+    expect(ledger.state.grants[input.grantId]?.status).toBe("uncertain");
+
+    ledger.throwCloseAfterCommit = false;
+    const retry = await admitConnection(coordinator, ledger, input);
+    expect(retry).toMatchObject({ status: "aborted", code: "quota_compensation_replayed" });
+    expect(coordinator.state.connections[input.connectionId]?.state).toBe("aborted");
     expect(ledger.state.reservedBytes).toBe(input.requestedBytes);
   });
 
