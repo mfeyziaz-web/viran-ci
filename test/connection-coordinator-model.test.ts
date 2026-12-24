@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  abortPendingConnection,
   activateConnection,
   beginConnectionClose,
   confirmConnectionClose,
@@ -254,6 +255,106 @@ describe("pure Connection Coordinator model", () => {
       pendingExpiresAtMs: NOW + 10_000,
       fencingToken: 1
     })).toMatchObject({ ok: false, code: "invalid_reservation" });
+  });
+
+  it("aborts only a pending reservation with pre-Relay evidence and frees its slot", () => {
+    const pending = reserve();
+    const aborted = abortPendingConnection(pending, {
+      commandId: "abort-pending-command-01",
+      payloadHash: "abort-pending-hash-01",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      abortEvidenceId: "admission-no-relay-handoff-0001",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    });
+    expect(aborted).toMatchObject({
+      ok: true,
+      value: {
+        state: "aborted",
+        abortEvidenceId: "admission-no-relay-handoff-0001",
+        closeEvidenceId: null
+      }
+    });
+    if (!aborted.ok) return;
+    expect(occupiedConnectionCount(aborted.state)).toBe(0);
+    expect(connectionOccupiesSlot(aborted.value)).toBe(false);
+    expect(connectionCoordinatorInvariantHolds(aborted.state)).toBe(true);
+    expect(abortPendingConnection(aborted.state, {
+      commandId: "abort-pending-command-01",
+      payloadHash: "abort-pending-hash-01",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      abortEvidenceId: "admission-no-relay-handoff-0001",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: true, replayed: true });
+  });
+
+  it("does not allow abort to impersonate Relay close or abort an active connection", () => {
+    const active = activate(reserve());
+    expect(abortPendingConnection(active, {
+      commandId: "abort-active-command-01",
+      payloadHash: "abort-active-hash-01",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      abortEvidenceId: "admission-no-relay-handoff-0002",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: false, code: "only_pending_connection_can_be_aborted" });
+  });
+
+  it("rejects malformed or reused abort evidence", () => {
+    const pending = reserve();
+    expect(abortPendingConnection(pending, {
+      commandId: "abort-invalid-command-01",
+      payloadHash: "abort-invalid-hash-01",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 9,
+      abortEvidenceId: "admission-no-relay-handoff-invalid",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: false, code: "stale_fencing_token" });
+    expect(abortPendingConnection(pending, {
+      commandId: "abort-invalid-command-02",
+      payloadHash: "abort-invalid-hash-02",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      abortEvidenceId: " ",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: false, code: "invalid_abort_evidence" });
+    const first = abortPendingConnection(pending, {
+      commandId: "abort-valid-command-01",
+      payloadHash: "abort-valid-hash-01",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      abortEvidenceId: "unique-abort-evidence-0001",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const secondState = reserveConnection(createConnectionCoordinator(IDENTITY.workerId), {
+      ...IDENTITY,
+      connectionId: "connection-00000002",
+      commandId: "reserve-command-0002",
+      payloadHash: "reserve-hash-0002",
+      nowMs: NOW,
+      pendingExpiresAtMs: NOW + 10_000,
+      fencingToken: 2
+    });
+    expect(secondState.ok).toBe(true);
+    if (!secondState.ok) return;
+    expect(abortPendingConnection(secondState.state, {
+      commandId: "abort-valid-command-02",
+      payloadHash: "abort-valid-hash-02",
+      connectionId: "connection-00000002",
+      fencingToken: 2,
+      abortEvidenceId: "unique-abort-evidence-0001",
+      abortedAtMs: NOW + 2_000,
+      relayHandoff: "not_started"
+    })).toMatchObject({ ok: false, code: "abort_evidence_already_used" });
   });
 
   it("does not mutate the input state on successful transitions", () => {
