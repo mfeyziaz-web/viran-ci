@@ -291,17 +291,42 @@ export async function reviewManualDeposit(
         UPDATE deposit_requests
            SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
          WHERE id = ? AND status = 'submitted'
-      `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId),
+           AND EXISTS (
+           SELECT 1
+             FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+            WHERE u.id = ?
+              AND u.status = 'active'
+              AND ur.assigned_at <= ?
+              AND ur.revoked_at IS NULL
+              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+              AND p.code = 'finance.deposits.review'
+         )
+      `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId,
+        input.actorUserId, input.requestedAt, input.requestedAt),
       env.DB.prepare(`
         UPDATE deposit_requests
            SET status = 'rejected', reviewed_by = ?, reviewed_at = ?,
                rejection_reason = ?, updated_at = ?
          WHERE id = ? AND status = 'under_review'
            AND EXISTS (
-             SELECT 1 FROM users WHERE id = ? AND status = 'active'
-           )
+           SELECT 1
+             FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+            WHERE u.id = ?
+              AND u.status = 'active'
+              AND ur.assigned_at <= ?
+              AND ur.revoked_at IS NULL
+              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+              AND p.code = 'finance.deposits.review'
+         )
       `).bind(input.actorUserId, input.requestedAt, input.reason.trim(),
-        input.requestedAt, input.depositRequestId, input.actorUserId),
+        input.requestedAt, input.depositRequestId, input.actorUserId,
+        input.actorUserId, input.requestedAt, input.requestedAt),
       env.DB.prepare(`
         INSERT INTO audit_logs
           (id, actor_user_id, action, target_type, target_id, reason, metadata_json, created_at)
@@ -329,7 +354,21 @@ export async function reviewManualDeposit(
       UPDATE deposit_requests
          SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
        WHERE id = ? AND status = 'submitted'
-    `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId),
+         AND EXISTS (
+           SELECT 1
+             FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+            WHERE u.id = ?
+              AND u.status = 'active'
+              AND ur.assigned_at <= ?
+              AND ur.revoked_at IS NULL
+              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+              AND p.code = 'finance.deposits.review'
+         )
+    `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId,
+      input.actorUserId, input.requestedAt, input.requestedAt),
     env.DB.prepare(`
       INSERT OR IGNORE INTO ledger_transactions (
         id, transaction_type, status, currency_code, reference_type, reference_id,
@@ -341,9 +380,23 @@ export async function reviewManualDeposit(
           WHERE id = ? AND status = 'under_review' AND reviewed_by = ?
        )
          AND EXISTS (SELECT 1 FROM ledger_accounts WHERE id = ? AND system_code = 'bank_cash')
+         AND EXISTS (
+           SELECT 1
+             FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+            WHERE u.id = ?
+              AND u.status = 'active'
+              AND ur.assigned_at <= ?
+              AND ur.revoked_at IS NULL
+              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+              AND p.code = 'finance.deposits.review'
+         )
     `).bind(transactionId, input.depositRequestId, "deposit:" + input.depositRequestId + ":credit:v1",
       requestHash, input.actorUserId, input.reason.trim(), input.requestedAt,
-      input.depositRequestId, input.actorUserId, bankAccountId),
+      input.depositRequestId, input.actorUserId, bankAccountId,
+      input.actorUserId, input.requestedAt, input.requestedAt),
     env.DB.prepare(`
       INSERT INTO ledger_entries (id, transaction_id, account_id, side, amount_irr, created_at)
       SELECT ?, ?, ?, 'debit', ?, ?
