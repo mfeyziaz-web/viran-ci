@@ -1,4 +1,5 @@
 import { ensureCustomerWallet, reviewManualDeposit, submitManualDeposit } from "../services/wallet-deposits";
+import { listActiveProducts } from "../services/product-catalog";
 import { ensureTelegramCustomerIdentity } from "../services/telegram-customer-identity";
 import {
   getCustomerWalletSummary,
@@ -46,6 +47,38 @@ function textValue(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   return normalized ? normalized.slice(0, maxLength) : null;
+}
+
+function safeCatalogLabel(value: string): string {
+  return value.replace(/[\\u0000-\\u001f\\u007f]/g, " ")
+    .replace(/\\s+/g, " ").trim().slice(0, 80) || "بسته اشتراک";
+}
+
+function formatDuration(seconds: number): string {
+  const units: Array<[number, string]> = [
+    [86_400, "روز"], [3_600, "ساعت"], [60, "دقیقه"]
+  ];
+  for (const [unitSeconds, label] of units) {
+    if (seconds % unitSeconds === 0) {
+      return `${new Intl.NumberFormat("fa-IR").format(seconds / unitSeconds)} ${label}`;
+    }
+  }
+  return `${new Intl.NumberFormat("fa-IR").format(seconds)} ثانیه`;
+}
+
+function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>): string {
+  if (products.length === 0) return "در حال حاضر بسته فعالی برای فروش وجود ندارد.";
+  const lines = ["بسته‌های فعال:"];
+  for (const product of products) {
+    lines.push(
+      "",
+      safeCatalogLabel(product.name),
+      `حجم: ${new Intl.NumberFormat("fa-IR").format(product.displayQuotaValue)} ${product.displayQuotaUnit}`,
+      `مدت: ${formatDuration(product.durationSeconds)}`,
+      `قیمت: ${new Intl.NumberFormat("fa-IR").format(product.priceIrr)} ریال`
+    );
+  }
+  return lines.join("\\n").slice(0, 3000);
 }
 
 function formatIrr(value: number): string {
@@ -191,10 +224,20 @@ export async function handleTelegramWalletCommand(
       });
       const wallet = await getCustomerWalletSummary(bindings.DB, customer.userId);
       const greeting = command === "/start"
-        ? "حساب VIRAN شما آماده است.\n"
+        ? "حساب VIRAN شما آماده است.\\n"
         : "";
+      let catalogText = "";
+      if (command === "/start") {
+        try {
+          catalogText = "\\n\\n" + formatCatalog(await listActiveProducts(
+            { DB: bindings.DB }, { nowMs: now, limit: 10 }
+          ));
+        } catch {
+          catalogText = "\\n\\nنمایش بسته‌ها فعلاً ممکن نیست.";
+        }
+      }
       await reply(token, chat.id,
-        `${greeting}موجودی کیف پول: ${formatIrr(wallet.balanceIrr)}\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}\nبرای راهنما /help را بفرست.`,
+        `${greeting}موجودی کیف پول: ${formatIrr(wallet.balanceIrr)}\\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\\n\\nبرای راهنما /help را بفرست.`,
         telegramFetch);
       return true;
     }
