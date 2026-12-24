@@ -66,7 +66,7 @@ async function createPaidOrder(prefix: string) {
 describe("commerce provisioning intake", () => {
   it("atomically creates a pending subscription and durable job before acknowledging the paid-order event", async () => {
     const { db, orderId, eventId, userId } = await createPaidOrder("commerce-intake-" + randomUUID());
-    const result = await intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100 });
+    const result = await intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100, eventId });
 
     expect(result).toMatchObject({
       status: "accepted",
@@ -111,15 +111,15 @@ describe("commerce provisioning intake", () => {
     expect(outbox?.status).toBe("delivered");
     expect(outbox?.deliveredAt).not.toBeNull();
 
-    await expect(intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 200 }))
+    await expect(intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 200, eventId }))
       .resolves.toEqual({ status: "idle" });
   });
 
   it("allows only one concurrent intake to own the event", async () => {
     const { db, orderId, eventId } = await createPaidOrder("commerce-race-" + randomUUID());
     const results = await Promise.all([
-      intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100 }),
-      intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100 })
+      intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100, eventId }),
+      intakeNextCommerceProvisioningEvent(db, { now: Date.now() + 100, eventId })
     ]);
     expect(results.filter(result => result.status === "accepted")).toHaveLength(1);
     expect(results.some(result => result.status === "idle")).toBe(true);
@@ -141,18 +141,18 @@ describe("commerce provisioning intake", () => {
 
 describe("commerce provisioning job runner", () => {
   async function queueOneJob(prefix: string) {
-    const { db, orderId } = await createPaidOrder(prefix + randomUUID());
+    const { db, orderId, eventId } = await createPaidOrder(prefix + randomUUID());
     const intakeNow = Date.now() + 200;
-    const intake = await intakeNextCommerceProvisioningEvent(db, { now: intakeNow });
+    const intake = await intakeNextCommerceProvisioningEvent(db, { now: intakeNow, eventId });
     expect(intake.status).toBe("accepted");
     if (intake.status !== "accepted") throw new Error("test_intake_not_accepted");
-    return { db, orderId, jobId: intake.jobIds[0], intakeNow };
+    return { db, orderId, jobId: intake.jobIds[0], eventId, intakeNow };
   }
 
   it("claims a queued job once and fences stale owners after lease reclamation", async () => {
     const { db, jobId, intakeNow } = await queueOneJob("commerce-job-lease-");
     const first = await claimNextCommerceProvisioningJob(db, {
-      now: intakeNow + 1, leaseMs: 100
+      now: intakeNow + 1, leaseMs: 100, jobId
     });
     expect(first.status).toBe("claimed");
     if (first.status !== "claimed") throw new Error("test_job_not_claimed");
@@ -161,11 +161,11 @@ describe("commerce provisioning job runner", () => {
     expect(first.job.orderStatus).toBe("provisioning");
 
     await expect(claimNextCommerceProvisioningJob(db, {
-      now: intakeNow + 2, leaseMs: 100
+      now: intakeNow + 2, leaseMs: 100, jobId
     })).resolves.toEqual({ status: "idle" });
 
     const reclaimed = await claimNextCommerceProvisioningJob(db, {
-      now: first.job.lockedUntil, leaseMs: 100
+      now: first.job.lockedUntil, leaseMs: 100, jobId
     });
     expect(reclaimed.status).toBe("claimed");
     if (reclaimed.status !== "claimed") throw new Error("test_job_not_reclaimed");
@@ -179,7 +179,7 @@ describe("commerce provisioning job runner", () => {
 
   it("schedules exponential retry and makes the job claimable at its due time", async () => {
     const { db, jobId, intakeNow } = await queueOneJob("commerce-job-retry-");
-    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1 });
+    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1, jobId });
     expect(claimed.status).toBe("claimed");
     if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
 
@@ -195,11 +195,11 @@ describe("commerce provisioning job runner", () => {
     });
 
     await expect(claimNextCommerceProvisioningJob(db, {
-      now: failedAt + 999
+      now: failedAt + 999, jobId
     })).resolves.toEqual({ status: "idle" });
 
     const next = await claimNextCommerceProvisioningJob(db, {
-      now: failedAt + 1_000
+      now: failedAt + 1_000, jobId
     });
     expect(next.status).toBe("claimed");
     if (next.status === "claimed") {
