@@ -1,5 +1,6 @@
 export interface CommerceProvisioningIntakeOptions {
   now: number;
+  eventId?: string;
   leaseMs?: number;
   maxAttempts?: number;
   baseRetryMs?: number;
@@ -99,6 +100,7 @@ export async function intakeNextCommerceProvisioningEvent(
      WHERE id = (
        SELECT id FROM outbox_events
         WHERE event_type = 'subscription.provision.requested'
+          AND (? IS NULL OR id = ?)
           AND ((status IN ('pending','retry') AND available_at <= ?)
             OR (status = 'processing' AND locked_until <= ?))
         ORDER BY available_at ASC, created_at ASC, id ASC
@@ -108,7 +110,7 @@ export async function intakeNextCommerceProvisioningEvent(
          OR (status = 'processing' AND locked_until <= ?))
     RETURNING id, aggregate_id AS aggregateId, payload_json AS payloadJson,
               attempt_count AS attemptCount
-  `).bind(now, now + leaseMs, lockToken, now, now, now, now)
+  `).bind(now, now + leaseMs, lockToken, options.eventId ?? null, options.eventId ?? null, now, now, now, now)
     .first<ClaimedCommerceEvent>();
 
   if (!claimed) return { status: "idle" };
