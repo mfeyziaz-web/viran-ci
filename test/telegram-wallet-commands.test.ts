@@ -123,7 +123,7 @@ describe("Telegram wallet commands", () => {
     expect(sent.at(-1)?.payload.text).toContain("فقط برای حساب دارای نقش مالی");
 
     const financeTelegramId = telegramId();
-    const financeUserId = await seedFinance(financeTelegramId);
+    await seedFinance(financeTelegramId);
     await handleTelegramWalletCommand(
       makeUpdate(financeTelegramId, 10005, "/deposits"),
       bindings,
@@ -134,7 +134,7 @@ describe("Telegram wallet commands", () => {
     const deposit = await db.prepare(
       "SELECT id FROM deposit_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
     ).bind(customerIdentity?.user_id).first<{ id: string }>();
-    expect(deposit?.id).toBeTruthy();
+    if (!deposit) throw new Error("test_deposit_missing");
 
     await handleTelegramWalletCommand(
       makeUpdate(financeTelegramId, 10006, \`/approve \${deposit?.id} رسید بررسی شد\`),
@@ -146,7 +146,6 @@ describe("Telegram wallet commands", () => {
     ).bind(customerIdentity?.user_id).first<{ balance: number }>();
     expect(balance?.balance).toBe(45000);
 
-    const receiptId = telegramId();
     await db.prepare(
       "UPDATE deposit_requests SET receipt_file_id = 'photo:finance-view-photo' WHERE id = ?"
     ).bind(deposit?.id).run();
@@ -157,8 +156,6 @@ describe("Telegram wallet commands", () => {
     );
     expect(sent.at(-1)?.method).toBe("sendPhoto");
     expect(sent.at(-1)?.payload.photo).toBe("finance-view-photo");
-    expect(financeUserId).toBeTruthy();
-    expect(receiptId).toBeGreaterThan(0);
   });
 
   it("ignores group messages and unsupported commands", async () => {
