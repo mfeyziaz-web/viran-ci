@@ -1159,3 +1159,18 @@ Durable Object queue برای دوام گزارش مصرف تصویب شده ا�
 نمی‌فرستد و هیچ webhook یا scheduler را فعال نمی‌کند. مرحلهٔ بعدی باید مصرف‌کنندهٔ
 جداگانهٔ `commerce_provisioning_jobs` برای تخصیص Worker، صدور credential و health
 check باشد؛ زمان اشتراک فقط پس از فعال‌سازی موفق آغاز می‌شود.
+## 15. Lease و چرخهٔ اجرای کار provisioning
+
+سرویس `commerce-provisioning-job-runner.ts` چرخهٔ پایهٔ اجرای jobهای مرحلهٔ ۱۴ را
+پیاده می‌کند:
+- claim اتمیک یک job آماده با lock token تصادفی و lease زمان‌دار؛
+- reclaim کارهای `processing` پس از انقضای lease با token جدید؛
+- جلوگیری از settle شدن توسط runner قدیمی با شرط lock token؛
+- retry با backoff نمایی و انتقال به dead-letter پس از سقف تلاش؛
+- اجازهٔ `completed` فقط وقتی اشتراک active، تخصیص Worker active و credential فعال
+  برای همان assignment ثبت شده باشند.
+
+این سرویس به‌تنهایی تخصیص Worker یا تماس با Cloudflare انجام نمی‌دهد و به route،
+cron یا webhook متصل نیست. handler واقعی provisioning در مرحلهٔ بعدی به این
+lease API متصل خواهد شد؛ هیچ jobی صرفاً با موفقیت یک درخواست بیرونی completed
+نمی‌شود.
