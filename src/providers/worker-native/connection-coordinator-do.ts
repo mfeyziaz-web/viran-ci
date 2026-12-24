@@ -175,6 +175,19 @@ export class ConnectionCoordinatorDO extends DurableObject<ConnectionCoordinator
     return this.apply(input, state => markConnectionUncertain(state, input));
   }
 
+  async getConnection(connectionId: string): Promise<ConnectionRecord | null> {
+    if (typeof connectionId !== "string" || !connectionId ||
+        connectionId.length > 128 || connectionId.trim() !== connectionId) {
+      return null;
+    }
+    const state = this.readState();
+    if (!connectionCoordinatorInvariantHolds(state)) {
+      throw new Error("connection_coordinator_storage_invariant_failed");
+    }
+    const record = state.connections[connectionId];
+    return record ? { ...record } : null;
+  }
+
   async getStatus(): Promise<{
     workerId: string;
     totalConnections: number;
