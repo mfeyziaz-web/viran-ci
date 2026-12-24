@@ -1,4 +1,5 @@
 import { bootstrapInitialAdmin } from "../services/admin-bootstrap";
+import { handleTelegramWalletCommand } from "./wallet-commands";
 
 const WEBHOOK_PATH = "/telegram/webhook";
 const MAX_WEBHOOK_BYTES = 16 * 1024;
@@ -21,6 +22,10 @@ interface TelegramMessage {
     type?: unknown;
   };
   text?: unknown;
+  caption?: unknown;
+  document?: { file_id?: unknown };
+  photo?: Array<{ file_id?: unknown }>;
+  message_id?: unknown;
 }
 
 interface TelegramUpdate {
@@ -168,7 +173,10 @@ export async function handleTelegramWebhook(
   }
 
   const command = isBootstrapCommand(update);
-  if (!command) return response(200, { ok: true });
+  if (!command) {
+    await handleTelegramWalletCommand(update, bindings, telegramFetch);
+    return response(200, { ok: true });
+  }
 
   const botToken = bindings.TELEGRAM_BOT_TOKEN;
   const ownerTelegramId = bindings.VIRAN_BOOTSTRAP_ADMIN_TELEGRAM_ID;
