@@ -1,0 +1,94 @@
+name: VIRAN required CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viran-required-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sqlite-tests:
+    name: SQLite schema and accounting tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test capacity accounting events
+        run: python docs/sql/test_capacity_accounting_events.py
+      - name: Test infrastructure and capacity schema
+        run: python docs/sql/test_infrastructure_capacity_schema.py
+      - name: Test core platform schema
+        run: python docs/sql/test_core_platform_schema.py
+      - name: Test financial ledger schema
+        run: python docs/sql/test_financial_ledger_schema.py
+      - name: Test integrated financial commerce schema
+        run: python docs/sql/test_integrated_financial_commerce_schema.py
+      - name: Test quota migration chain
+        run: python docs/sql/test_quota_migration_chain_integration.py
+      - name: Test Data Plane Lease key pins
+        run: python docs/sql/test_data_plane_lease_key_pins.py
+      - name: Test quota final settlement
+        run: python docs/sql/test_quota_do_final_settlement_v2.py
+      - name: Test unified quota reservation
+        run: python docs/sql/test_quota_unified_reservation_v3.py
+
+  worker-runtime:
+    name: Worker typecheck and runtime tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate local Cloudflare binding types
+        run: npm run cf-typegen
+      - name: Typecheck
+        run: npm run typecheck
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test quota migration integration
+        run: python docs/sql/test_quota_migration_chain_integration.py
+      - name: Run Worker runtime tests
+        run: npm test
+      - name: Verify deployment remains blocked
+        shell: bash
+        run: |
+          set +e
+          output="$(npm run deploy 2>&1)"
+          status=$?
+          set -e
+          printf '%s\\n' "$output"
+          if [ "$status" -ne 1 ] || ! grep -Fq "VIRAN deployment is blocked." <<< "$output"; then
+            echo "Deployment guard did not return its expected blocked result."
+            exit 1
+          fi
+
+  required-ci-gate:
+    name: All required CI checks
+    if: always()
+    needs: [sqlite-tests, worker-runtime]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all test jobs to succeed
+        shell: bash
+        env:
+          SQLITE_RESULT: ${{ needs.sqlite-tests.result }}
+          WORKER_RESULT: ${{ needs.worker-runtime.result }}
+        run: |
+          printf 'SQLite: %s\\nWorker: %s\\n' "$SQLITE_RESULT" "$WORKER_RESULT"
+          test "$SQLITE_RESULT" = "success"
+          test "$WORKER_RESULT" = "success"
