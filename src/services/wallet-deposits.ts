@@ -348,8 +348,22 @@ export async function reviewManualDeposit(
     env.DB.prepare(`
       INSERT OR IGNORE INTO ledger_accounts
         (id, code, account_type, owner_user_id, currency_code, system_code, created_at)
-      VALUES (?, 'SYSTEM-BANK-CASH', 'asset', NULL, 'IRR', 'bank_cash', ?)
-    `).bind(bankAccountId, input.requestedAt),
+      SELECT ?, 'SYSTEM-BANK-CASH', 'asset', NULL, 'IRR', 'bank_cash', ?
+       WHERE EXISTS (
+         SELECT 1
+           FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE u.id = ?
+            AND u.status = 'active'
+            AND ur.assigned_at <= ?
+            AND ur.revoked_at IS NULL
+            AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+            AND p.code = 'finance.deposits.review'
+       )
+    `).bind(bankAccountId, input.requestedAt, input.actorUserId,
+      input.requestedAt, input.requestedAt),
     env.DB.prepare(`
       UPDATE deposit_requests
          SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
