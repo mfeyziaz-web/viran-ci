@@ -101,7 +101,8 @@ export async function ensureTelegramCustomerIdentity(
       input.telegramUserId, CUSTOMER_ROLE_ID),
     db.prepare(`
       UPDATE user_identities
-         SET username = COALESCE(?, username), first_name = COALESCE(?, first_name),\n             last_name = COALESCE(?, last_name), last_seen_at = ?
+         SET username = COALESCE(?, username), first_name = COALESCE(?, first_name),
+             last_name = COALESCE(?, last_name), last_seen_at = ?
        WHERE provider = 'telegram' AND provider_user_id = ?
          AND EXISTS (
            SELECT 1 FROM users u
