@@ -356,7 +356,7 @@ export async function reviewManualDeposit(
             AND p.code = 'finance.deposits.review'
        )
     `).bind(bankAccountId, input.requestedAt, input.actorUserId,
-      input.requestedAt, input.requestedAt),
+      authorizationAt, authorizationAt),
     env.DB.prepare(`
       UPDATE deposit_requests
          SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
@@ -375,7 +375,7 @@ export async function reviewManualDeposit(
               AND p.code = 'finance.deposits.review'
          )
     `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId,
-      input.actorUserId, input.requestedAt, input.requestedAt),
+      input.actorUserId, authorizationAt, authorizationAt),
     env.DB.prepare(`
       INSERT OR IGNORE INTO ledger_transactions (
         id, transaction_type, status, currency_code, reference_type, reference_id,
