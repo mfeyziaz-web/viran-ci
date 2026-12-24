@@ -162,6 +162,29 @@ export async function intakeNextCommerceProvisioningEvent(
       });
     }
 
+    // Detect any pre-existing row that conflicts with the deterministic identities
+    // before entering the atomic write batch. This keeps post-commit code read-only.
+    for (const entry of prepared) {
+      const [existingSubscription, existingJob] = await Promise.all([
+        db.prepare("SELECT id, customer_user_id, quota_bytes FROM subscriptions WHERE order_item_id = ?")
+          .bind(entry.item.id).first<{ id: string; customer_user_id: string; quota_bytes: number }>(),
+        db.prepare("SELECT id, order_id, subscription_id, outbox_event_id FROM commerce_provisioning_jobs WHERE order_item_id = ?")
+          .bind(entry.item.id).first<{ id: string; order_id: string; subscription_id: string; outbox_event_id: string }>()
+      ]);
+      if ((existingSubscription && (
+            existingSubscription.id !== entry.subscriptionId ||
+            existingSubscription.customer_user_id !== order.customerUserId ||
+            existingSubscription.quota_bytes !== entry.item.quotaBytes
+          )) ||
+          (existingJob && (
+            existingJob.id !== entry.jobId || existingJob.order_id !== order.id ||
+            existingJob.subscription_id !== entry.subscriptionId ||
+            existingJob.outbox_event_id !== claimed.id
+          ))) {
+        throw new Error("commerce_intake_persistence_conflict");
+      }
+    }
+
     const statements: D1PreparedStatement[] = [];
     for (const entry of prepared) {
       statements.push(db.prepare(`
@@ -206,22 +229,6 @@ export async function intakeNextCommerceProvisioningEvent(
     const ack = results[results.length - 1];
     if (ack.meta.changes !== 1) {
       return { status: "lease_lost", eventId: claimed.id };
-    }
-
-    for (const entry of prepared) {
-      const [subscription, job] = await Promise.all([
-        db.prepare("SELECT id, customer_user_id, order_item_id, quota_bytes, status FROM subscriptions WHERE order_item_id = ?")
-          .bind(entry.item.id).first<{ id: string; customer_user_id: string; order_item_id: string; quota_bytes: number; status: string }>(),
-        db.prepare("SELECT id, order_id, subscription_id, outbox_event_id, status FROM commerce_provisioning_jobs WHERE order_item_id = ?")
-          .bind(entry.item.id).first<{ id: string; order_id: string; subscription_id: string; outbox_event_id: string; status: string }>()
-      ]);
-      if (!subscription || subscription.id !== entry.subscriptionId ||
-          subscription.customer_user_id !== order.customerUserId ||
-          subscription.quota_bytes !== entry.item.quotaBytes ||
-          !job || job.id !== entry.jobId || job.order_id !== order.id ||
-          job.subscription_id !== entry.subscriptionId || job.outbox_event_id !== claimed.id) {
-        throw new Error("commerce_intake_persistence_conflict");
-      }
     }
 
     return {
