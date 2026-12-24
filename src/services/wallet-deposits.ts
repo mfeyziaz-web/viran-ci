@@ -239,6 +239,10 @@ export async function reviewManualDeposit(
     reason: input.reason.trim()
   }));
 
+  if (!await hasPermission(env.DB, input.actorUserId, "finance.deposits.review", input.requestedAt)) {
+    throw new Error("deposit_review_permission_denied");
+  }
+
   const prior = await env.DB.prepare(`
     SELECT id, actor_user_id AS actorUserId, reason, metadata_json AS metadataJson
       FROM audit_logs
@@ -264,10 +268,6 @@ export async function reviewManualDeposit(
       throw new Error("deposit_review_state_mismatch");
     }
     return { depositRequestId: input.depositRequestId, status: "already_decided" };
-  }
-
-  if (!await hasPermission(env.DB, input.actorUserId, "finance.deposits.review", input.requestedAt)) {
-    throw new Error("deposit_review_permission_denied");
   }
 
   const deposit = await env.DB.prepare(`
@@ -372,7 +372,26 @@ export async function reviewManualDeposit(
       input.requestedAt, input.depositRequestId)
   ]);
 
-  if (results.length !== 7 || results[5]?.meta.changes !== 1 || results[6]?.meta.changes !== 1) {
+  if (results.length !== 7) {
+    throw new Error("deposit_approval_not_applied");
+  }
+  const applied = await env.DB.prepare(`
+    SELECT d.status, d.ledger_transaction_id AS transactionId,
+           t.status AS transactionStatus,
+           (SELECT COUNT(*) FROM audit_logs a
+             WHERE a.id = ? AND a.action = 'finance.deposit.review'
+               AND a.target_type = 'deposit_request' AND a.target_id = d.id) AS auditCount
+      FROM deposit_requests d
+      LEFT JOIN ledger_transactions t ON t.id = d.ledger_transaction_id
+     WHERE d.id = ?
+  `).bind(auditId, input.depositRequestId).first<{
+    status: string; transactionId: string | null;
+    transactionStatus: string | null; auditCount: number;
+  }>();
+  if (applied?.status !== "approved" ||
+      applied.transactionId !== transactionId ||
+      applied.transactionStatus !== "posted" ||
+      applied.auditCount !== 1) {
     throw new Error("deposit_approval_not_applied");
   }
   return { depositRequestId: input.depositRequestId, status: "approved" };
