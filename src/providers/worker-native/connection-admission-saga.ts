@@ -367,7 +367,7 @@ export async function admitConnection(
   if (!closed.ok) {
     return { status: "uncertain", stage: "quota_compensation", code: closed.code };
   }
-  if (closed.value.status !== "uncertain" && closed.value.status !== "closed") {
+  if (closed.value.status !== "uncertain") {
     return { status: "uncertain", stage: "quota_compensation", code: "quota_session_not_safely_closed" };
   }
   return abortPending(coordinator, input, activation.ok ? "activation_not_terminal" : activation.code);
