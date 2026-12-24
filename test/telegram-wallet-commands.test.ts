@@ -84,6 +84,7 @@ describe("Telegram wallet commands", () => {
     expect(sent.at(-1)?.payload.text).toContain("حساب VIRAN شما آماده است");
     expect(sent.at(-1)?.payload.text).toContain(productName);
     expect(sent.at(-1)?.payload.text).toContain("قیمت: ۱۲٬۵۰۰ تومان");
+    expect(sent.at(-1)?.payload.text).not.toContain("تومان تومان");
 
     const identity = await db.prepare(
       "SELECT user_id FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
