@@ -1,4 +1,5 @@
 import { bootstrapInitialAdmin } from "../services/admin-bootstrap";
+import { handleTelegramWalletCommand } from "./wallet-commands";
 
 const WEBHOOK_PATH = "/telegram/webhook";
 const MAX_WEBHOOK_BYTES = 16 * 1024;
@@ -21,6 +22,10 @@ interface TelegramMessage {
     type?: unknown;
   };
   text?: unknown;
+  caption?: unknown;
+  document?: { file_id?: unknown };
+  photo?: Array<{ file_id?: unknown }>;
+  message_id?: unknown;
 }
 
 interface TelegramUpdate {
@@ -118,15 +123,23 @@ async function replyToTelegram(
   text: string,
   telegramFetch: typeof fetch
 ): Promise<void> {
+  const response = await telegramFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text })
+  });
+  if (!response.ok) throw new Error("telegram_api_http_error");
+
+  let result: unknown;
   try {
-    await telegramFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: "POST",
-      redirect: "error",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text })
-    });
+    result = await response.json();
   } catch {
-    // Never log bot tokens, Telegram IDs, or webhook payloads.
+    throw new Error("telegram_api_invalid_response");
+  }
+  if (!result || typeof result !== "object" ||
+      (result as { ok?: unknown }).ok !== true) {
+    throw new Error("telegram_api_request_failed");
   }
 }
 
@@ -168,7 +181,16 @@ export async function handleTelegramWebhook(
   }
 
   const command = isBootstrapCommand(update);
-  if (!command) return response(200, { ok: true });
+  if (!command) {
+    try {
+      await handleTelegramWalletCommand(update, bindings, telegramFetch);
+    } catch {
+      // A non-2xx response asks Telegram to retry the same update. Deposit
+      // and review operations use the update ID as their idempotency key.
+      return response(503, { error: "telegram_delivery_failed" });
+    }
+    return response(200, { ok: true });
+  }
 
   const botToken = bindings.TELEGRAM_BOT_TOKEN;
   const ownerTelegramId = bindings.VIRAN_BOOTSTRAP_ADMIN_TELEGRAM_ID;
@@ -191,7 +213,11 @@ export async function handleTelegramWebhook(
   const message = created
     ? "مدیر اولیه VIRAN با موفقیت ایجاد شد. راه‌اندازی یک‌باره تکمیل شده است."
     : "درخواست راه‌اندازی انجام نشد. اگر مدیر اولیه قبلاً ایجاد شده باشد، این عملیات قابل تکرار نیست.";
-  await replyToTelegram(botToken, command.chatId, message, telegramFetch);
+  try {
+    await replyToTelegram(botToken, command.chatId, message, telegramFetch);
+  } catch {
+    return response(503, { error: "telegram_delivery_failed" });
+  }
 
   return response(200, { ok: true });
 }
