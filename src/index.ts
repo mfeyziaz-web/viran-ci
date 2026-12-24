@@ -1,5 +1,6 @@
 export { QuotaLedgerDO } from "./providers/worker-native/quota-ledger-do";
 export { ProvisionerReplayDO } from "./providers/worker-native/provisioner-replay-do";
+export { ConnectionCoordinatorDO } from "./providers/worker-native/connection-coordinator-do";
 import { dispatchWorkerFailoverNotificationBatch } from "./services/worker-failover-notification-dispatcher";
 import { handleTelegramWebhook } from "./telegram/webhook";
 import { dispatchDueWorkerInfrastructureReconciliations } from "./services/worker-infrastructure-reconciliation-scheduler";
