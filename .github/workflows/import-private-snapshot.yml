@@ -1,0 +1,95 @@
+name: Import VIRAN source snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Exact reviewed private VIRAN commit to import"
+        required: true
+        type: string
+        default: "eb894e8150fe35e2865265e49357f6d2e2eb5a93"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: viran-public-snapshot-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate source commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "source_sha must be exactly 40 hexadecimal characters."
+            exit 1
+          fi
+
+      - name: Check out public destination repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: destination
+
+      - name: Check out exact private VIRAN snapshot
+        uses: actions/checkout@v4
+        with:
+          repository: mfeyziaz-web/viran
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.VIRAN_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+
+      - name: Verify exact source SHA
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Scan source snapshot for leaked secrets
+        shell: bash
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE/source:/scan:ro" zricethezav/gitleaks:latest dir --redact --exit-code 1 /scan
+
+      - name: Copy project files into public repository
+        shell: bash
+        run: |
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='.dev.vars' \
+            --exclude='.dev.vars.*' \
+            --exclude='*.pem' \
+            --exclude='*.key' \
+            --exclude='*.p12' \
+            --exclude='*.pfx' \
+            "$GITHUB_WORKSPACE/source/" "$GITHUB_WORKSPACE/destination/"
+          cd "$GITHUB_WORKSPACE/destination"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("README.md")
+          s = p.read_text(encoding="utf-8")
+          s = s.replace("`viran`: مخزن اصلی توسعه و مرجع نهایی محصول.",
+                        "`viran-ci`: مخزن عمومی اصلی توسعه و مرجع نهایی محصول.")
+          p.write_text(s, encoding="utf-8")
+          PY
+
+      - name: Commit and publish the reviewed snapshot
+        working-directory: destination
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import VIRAN source snapshot $SOURCE_SHA"
+          git push origin HEAD:main
