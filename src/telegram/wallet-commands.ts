@@ -108,15 +108,23 @@ async function telegramCall(
   payload: Record<string, unknown>,
   telegramFetch: typeof fetch
 ): Promise<void> {
+  const response = await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error("telegram_api_http_error");
+
+  let result: unknown;
   try {
-    await telegramFetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      redirect: "error",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+    result = await response.json();
   } catch {
-    // Never log tokens, Telegram IDs, file IDs, or webhook payloads.
+    throw new Error("telegram_api_invalid_response");
+  }
+  if (!result || typeof result !== "object" ||
+      (result as { ok?: unknown }).ok !== true) {
+    throw new Error("telegram_api_request_failed");
   }
 }
 
