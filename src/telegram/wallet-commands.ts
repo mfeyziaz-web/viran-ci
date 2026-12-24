@@ -50,8 +50,8 @@ function textValue(value: unknown, maxLength: number): string | null {
 }
 
 function safeCatalogLabel(value: string): string {
-  return value.replace(/[\\u0000-\\u001f\\u007f]/g, " ")
-    .replace(/\\s+/g, " ").trim().slice(0, 80) || "بسته اشتراک";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ").trim().slice(0, 80) || "بسته اشتراک";
 }
 
 function formatDuration(seconds: number): string {
@@ -78,7 +78,7 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
       `قیمت: ${new Intl.NumberFormat("fa-IR").format(product.priceIrr)} ریال`
     );
   }
-  return lines.join("\\n").slice(0, 3000);
+  return lines.join("\n").slice(0, 3000);
 }
 
 function formatIrr(value: number): string {
