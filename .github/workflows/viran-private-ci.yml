@@ -1,5 +1,7 @@
 name: VIRAN private-source CI
 
+run-name: VIRAN CI - ${{ inputs.commit_sha || 'latest open PR' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,41 +9,104 @@ on:
         description: "Exact 40-character commit SHA from mfeyziaz-web/viran"
         required: true
         type: string
+  schedule:
+    - cron: "*/10 * * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: viran-private-ci-${{ inputs.commit_sha }}
+  group: viran-private-ci-${{ inputs.commit_sha || github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  discover:
+    name: Find latest open VIRAN PR
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.select.outputs.commit_sha }}
+      should_run: ${{ steps.select.outputs.should_run }}
+    steps:
+      - name: Find newest open PR and check whether its SHA was tested
+        id: select
+        shell: bash
+        env:
+          VIRAN_READ_TOKEN: ${{ secrets.VIRAN_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VIRAN_READ_TOKEN" ]; then
+            echo "VIRAN_READ_TOKEN is not configured."
+            exit 1
+          fi
+          response="$(curl --fail-with-body --silent --show-error \
+            -H "Authorization: Bearer $VIRAN_READ_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/mfeyziaz-web/viran/pulls?state=open&per_page=100&sort=updated&direction=desc")"
+          sha="$(jq -r 'if length > 0 then .[0].head.sha else empty end' <<< "$response")"
+          if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "No open PR with a valid head SHA was found."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Selected latest open PR head: $sha"
+          echo "commit_sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check cache for a previously successful test of this SHA
+        id: tested
+        if: steps.select.outputs.should_run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-state/tested
+          key: viran-tested-${{ steps.select.outputs.commit_sha }}
+
+      - name: Decide whether tests are needed
+        id: decision
+        if: steps.select.outputs.should_run == 'true'
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.tested.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "Latest open PR SHA already passed all required jobs."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New or changed PR SHA; automatic CI will run."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+    outputs:
+      should_run: ${{ steps.decision.outputs.should_run || 'false' }}
+
   sqlite-tests:
     name: SQLite schema and accounting tests
+    needs: discover
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.discover.outputs.should_run == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Validate requested commit SHA
         shell: bash
         env:
-          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          REQUESTED_SHA: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
         run: |
           if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "commit_sha must be exactly 40 hexadecimal characters."
+            echo "commit SHA must be exactly 40 hexadecimal characters."
             exit 1
           fi
       - name: Check out exact private VIRAN commit
         uses: actions/checkout@v4
         with:
           repository: mfeyziaz-web/viran
-          ref: ${{ inputs.commit_sha }}
+          ref: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
           token: ${{ secrets.VIRAN_READ_TOKEN }}
           path: source
           persist-credentials: false
       - name: Verify checked-out SHA
         working-directory: source
         env:
-          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          REQUESTED_SHA: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
         run: test "$(git rev-parse HEAD)" = "$REQUESTED_SHA"
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -77,30 +142,32 @@ jobs:
 
   worker-runtime:
     name: Worker typecheck and runtime tests
+    needs: discover
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.discover.outputs.should_run == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Validate requested commit SHA
         shell: bash
         env:
-          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          REQUESTED_SHA: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
         run: |
           if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "commit_sha must be exactly 40 hexadecimal characters."
+            echo "commit SHA must be exactly 40 hexadecimal characters."
             exit 1
           fi
       - name: Check out exact private VIRAN commit
         uses: actions/checkout@v4
         with:
           repository: mfeyziaz-web/viran
-          ref: ${{ inputs.commit_sha }}
+          ref: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
           token: ${{ secrets.VIRAN_READ_TOKEN }}
           path: source
           persist-credentials: false
       - name: Verify checked-out SHA
         working-directory: source
         env:
-          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          REQUESTED_SHA: ${{ inputs.commit_sha || needs.discover.outputs.commit_sha }}
         run: test "$(git rev-parse HEAD)" = "$REQUESTED_SHA"
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -133,7 +200,7 @@ jobs:
           output="$(npm run deploy 2>&1)"
           status=$?
           set -e
-          printf '%s\n' "$output"
+          printf '%s\\n' "$output"
           if [ "$status" -ne 1 ] || ! grep -Fq "VIRAN deployment is blocked." <<< "$output"; then
             echo "Deployment guard did not return its expected blocked result."
             exit 1
@@ -141,8 +208,9 @@ jobs:
 
   required-ci-gate:
     name: All required CI checks
-    if: always()
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.discover.outputs.should_run == 'true')
     needs:
+      - discover
       - sqlite-tests
       - worker-runtime
     runs-on: ubuntu-latest
@@ -153,9 +221,16 @@ jobs:
           SQLITE_RESULT: ${{ needs.sqlite-tests.result }}
           WORKER_RESULT: ${{ needs.worker-runtime.result }}
         run: |
-          printf 'SQLite job: %s\nWorker job: %s\n' "$SQLITE_RESULT" "$WORKER_RESULT"
+          printf 'SQLite job: %s\\nWorker job: %s\\n' "$SQLITE_RESULT" "$WORKER_RESULT"
           if [ "$SQLITE_RESULT" != "success" ] || [ "$WORKER_RESULT" != "success" ]; then
             echo "Required CI is incomplete or unsuccessful; this gate must fail."
             exit 1
           fi
           echo "All required VIRAN CI jobs completed successfully."
+
+      - name: Save successful SHA to prevent duplicate scheduled runs
+        if: github.event_name == 'schedule'
+        uses: actions/cache/save@v4
+        with:
+          path: .ci-state/tested
+          key: viran-tested-${{ needs.discover.outputs.commit_sha }}
