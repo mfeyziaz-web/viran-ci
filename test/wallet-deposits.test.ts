@@ -28,8 +28,9 @@ async function seedUsers(grantFinance: boolean) {
     `).bind("role-customer-" + suffix, customerId, customerId, now),
     db.prepare(`
       INSERT INTO user_roles (id, user_id, role_id, assigned_by, assigned_at)
-      VALUES (?, ?, 'role-finance-v1', ?, ?)
-    `).bind("role-finance-" + suffix, financeId, financeId, now)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind("role-finance-" + suffix, financeId,
+      grantFinance ? "role-finance-v1" : "role-customer-v1", financeId, now)
   ]);
   if (grantFinance) {
     await db.prepare(`
