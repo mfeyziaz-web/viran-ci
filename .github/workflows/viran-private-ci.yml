@@ -133,7 +133,7 @@ jobs:
           output="$(npm run deploy 2>&1)"
           status=$?
           set -e
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
           if [ "$status" -ne 1 ] || ! grep -Fq "VIRAN deployment is blocked." <<< "$output"; then
             echo "Deployment guard did not return its expected blocked result."
             exit 1
@@ -153,7 +153,7 @@ jobs:
           SQLITE_RESULT: ${{ needs.sqlite-tests.result }}
           WORKER_RESULT: ${{ needs.worker-runtime.result }}
         run: |
-          printf 'SQLite job: %s\\nWorker job: %s\\n' "$SQLITE_RESULT" "$WORKER_RESULT"
+          printf 'SQLite job: %s\nWorker job: %s\n' "$SQLITE_RESULT" "$WORKER_RESULT"
           if [ "$SQLITE_RESULT" != "success" ] || [ "$WORKER_RESULT" != "success" ]; then
             echo "Required CI is incomplete or unsuccessful; this gate must fail."
             exit 1
