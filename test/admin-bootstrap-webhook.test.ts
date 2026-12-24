@@ -256,13 +256,13 @@ describe("Telegram initial administrator webhook", () => {
       database.prepare(`
         INSERT INTO products (id, code, name, description, status, created_at, updated_at)
         VALUES (?, ?, ?, 'Catalog item for webhook test', 'active', ?, ?)
-      `).bind(productId, `telegram-catalog-${suffix}`, productName, now, now),
+      `).bind(productId, `000-telegram-catalog-${suffix}`, productName, now, now),
       database.prepare(`
         INSERT INTO product_versions (
           id, product_id, version_number, quota_bytes, duration_seconds,
           price_irr, currency_code, display_quota_value, display_quota_unit,
           status, created_at
-        ) VALUES (?, ?, 1, 1000000000, 86400, 125000, 'IRR', 1, 'GB', 'active', ?)
+        ) VALUES (?, ?, 1, 1000000000, 86400, 0, 'IRR', 1, 'GB', 'active', ?)
       `).bind(versionId, productId, now)
     ]);
 
