@@ -169,7 +169,7 @@ export async function handleTelegramWalletCommand(
   }
 
   const now = Date.now();
-  let customer;
+  let customer: Awaited<ReturnType<typeof ensureTelegramCustomerIdentity>>;
   try {
     customer = await ensureTelegramCustomerIdentity(bindings.DB, {
       telegramUserId: String(sender.id),
