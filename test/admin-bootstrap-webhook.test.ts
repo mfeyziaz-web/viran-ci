@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { handleTelegramWebhook } from "../src/telegram/webhook";
 import { bootstrapInitialAdmin } from "../src/services/admin-bootstrap";
@@ -241,6 +242,76 @@ describe("Telegram initial administrator webhook", () => {
     ).first<{ count: number }>();
     expect(usersAfterReplay?.count).toBe(countBeforeReplay);
     expect(sentMessages.filter((message) => message.text.includes("با موفقیت ایجاد شد"))).toHaveLength(1);
+  });
+
+  it("shows the active product catalog for a private /start command without creating an account", async () => {
+    const suffix = randomUUID();
+    const now = Date.now();
+    const telegramId = 900001000 + Math.floor(Math.random() * 100000);
+    const productId = `telegram-catalog-product-${suffix}`;
+    const versionId = `telegram-catalog-version-${suffix}`;
+    const productName = `VIRAN starter ${suffix.slice(0, 8)}`;
+
+    await database.batch([
+      database.prepare(`
+        INSERT INTO products (id, code, name, description, status, created_at, updated_at)
+        VALUES (?, ?, ?, 'Catalog item for webhook test', 'active', ?, ?)
+      `).bind(productId, `telegram-catalog-${suffix}`, productName, now, now),
+      database.prepare(`
+        INSERT INTO product_versions (
+          id, product_id, version_number, quota_bytes, duration_seconds,
+          price_irr, currency_code, display_quota_value, display_quota_unit,
+          status, created_at
+        ) VALUES (?, ?, 1, 1000000000, 86400, 125000, 'IRR', 1, 'GB', 'active', ?)
+      `).bind(versionId, productId, now)
+    ]);
+
+    const identityBefore = await database.prepare(
+      "SELECT COUNT(*) AS count FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
+    ).bind(String(telegramId)).first<{ count: number }>();
+
+    const startUpdate = updateFor(telegramId, {
+      message: {
+        from: { id: telegramId, is_bot: false },
+        chat: { id: telegramId, type: "private" },
+        text: "/start"
+      }
+    });
+    const startResponse = await handleTelegramWebhook(
+      makeRequest(startUpdate),
+      bindings,
+      telegramFetch
+    );
+
+    expect(startResponse.status).toBe(200);
+    const sent = sentMessages.at(-1);
+    expect(sent?.chat_id).toBe(telegramId);
+    expect(sent?.text).toContain(productName);
+    expect(sent?.text).toContain("حجم:");
+    expect(sent?.text).toContain("مدت:");
+    expect(sent?.text).toContain("قیمت:");
+    expect(sent?.text).not.toContain(productId);
+
+    const identityAfter = await database.prepare(
+      "SELECT COUNT(*) AS count FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
+    ).bind(String(telegramId)).first<{ count: number }>();
+    expect(identityAfter?.count).toBe(identityBefore?.count ?? 0);
+
+    const sentCount = sentMessages.length;
+    const groupUpdate = updateFor(telegramId, {
+      message: {
+        from: { id: telegramId, is_bot: false },
+        chat: { id: -100123456, type: "supergroup" },
+        text: "/start"
+      }
+    });
+    const groupResponse = await handleTelegramWebhook(
+      makeRequest(groupUpdate),
+      bindings,
+      telegramFetch
+    );
+    expect(groupResponse.status).toBe(200);
+    expect(sentMessages).toHaveLength(sentCount);
   });
 
   it("rejects unsupported method and path", async () => {
