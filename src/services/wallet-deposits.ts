@@ -152,14 +152,6 @@ export async function submitManualDeposit(
     requestedAt: input.requestedAt
   });
   const depositId = await stableId("deposit", input.userId + ":" + input.idempotencyKey);
-  const requestHash = await stableId("request", JSON.stringify({
-    userId: input.userId,
-    walletId: wallet.walletId,
-    amountIrr: input.amountIrr,
-    receiptFileId: input.receiptFileId ?? null,
-    customerNote: input.customerNote?.trim() ?? null
-  }));
-
   const existing = await env.DB.prepare(`
     SELECT id, user_id AS userId, wallet_id AS walletId, amount_irr AS amountIrr,
            receipt_file_id AS receiptFileId, customer_note AS customerNote
@@ -228,6 +220,7 @@ export async function reviewManualDeposit(
     throw new Error("invalid_deposit_review_decision");
   }
 
+  const authorizationAt = Date.now();
   const auditId = await stableId(
     "audit-deposit-review",
     input.depositRequestId + ":" + input.actorUserId + ":" + input.idempotencyKey
@@ -239,7 +232,7 @@ export async function reviewManualDeposit(
     reason: input.reason.trim()
   }));
 
-  if (!await hasPermission(env.DB, input.actorUserId, "finance.deposits.review", input.requestedAt)) {
+  if (!await hasPermission(env.DB, input.actorUserId, "finance.deposits.review", authorizationAt)) {
     throw new Error("deposit_review_permission_denied");
   }
 
@@ -305,7 +298,7 @@ export async function reviewManualDeposit(
               AND p.code = 'finance.deposits.review'
          )
       `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId,
-        input.actorUserId, input.requestedAt, input.requestedAt),
+        input.actorUserId, authorizationAt, authorizationAt),
       env.DB.prepare(`
         UPDATE deposit_requests
            SET status = 'rejected', reviewed_by = ?, reviewed_at = ?,
@@ -326,7 +319,7 @@ export async function reviewManualDeposit(
          )
       `).bind(input.actorUserId, input.requestedAt, input.reason.trim(),
         input.requestedAt, input.depositRequestId, input.actorUserId,
-        input.requestedAt, input.requestedAt),
+        authorizationAt, authorizationAt),
       env.DB.prepare(`
         INSERT INTO audit_logs
           (id, actor_user_id, action, target_type, target_id, reason, metadata_json, created_at)
@@ -410,7 +403,7 @@ export async function reviewManualDeposit(
     `).bind(transactionId, input.depositRequestId, "deposit:" + input.depositRequestId + ":credit:v1",
       requestHash, input.actorUserId, input.reason.trim(), input.requestedAt,
       input.depositRequestId, input.actorUserId, bankAccountId,
-      input.actorUserId, input.requestedAt, input.requestedAt),
+      input.actorUserId, authorizationAt, authorizationAt),
     env.DB.prepare(`
       INSERT INTO ledger_entries (id, transaction_id, account_id, side, amount_irr, created_at)
       SELECT ?, ?, ?, 'debit', ?, ?
