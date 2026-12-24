@@ -220,6 +220,34 @@ describe("wallet and manual deposit services", () => {
     expect(row).toEqual({ status: "under_review", reviewedBy: financeId });
   });
 
+  it("allows the assigned finance reviewer to reject an under-review deposit", async () => {
+    const { customerId, financeId, now } = await seedUsers(true);
+    const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      userId: customerId, amountIrr: 47000, idempotencyKey: randomUUID(), requestedAt: now + 1
+    });
+    await env.SERVICE_TEST_DB.prepare(`
+      UPDATE deposit_requests
+         SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'submitted'
+    `).bind(financeId, now + 2, now + 2, deposit.depositRequestId).run();
+
+    const result = await reviewManualDeposit({ DB: env.SERVICE_TEST_DB }, {
+      depositRequestId: deposit.depositRequestId,
+      actorUserId: financeId,
+      decision: "reject",
+      reason: "Receipt does not match the transfer",
+      idempotencyKey: randomUUID(),
+      requestedAt: now + 3
+    });
+    expect(result.status).toBe("rejected");
+
+    const row = await env.SERVICE_TEST_DB.prepare(`
+      SELECT status, reviewed_by AS reviewedBy
+        FROM deposit_requests WHERE id = ?
+    `).bind(deposit.depositRequestId).first<{ status: string; reviewedBy: string }>();
+    expect(row).toEqual({ status: "rejected", reviewedBy: financeId });
+  });
+
   it("rejects a deposit without creating a ledger credit", async () => {
     const { customerId, financeId, now } = await seedUsers(true);
     const deposit = await submitManualDeposit({ DB: env.SERVICE_TEST_DB }, {
