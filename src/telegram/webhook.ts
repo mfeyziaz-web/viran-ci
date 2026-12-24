@@ -245,6 +245,8 @@ export async function handleTelegramWebhook(
     }
   }
 
+  if (!bootstrapCommand) return response(200, { ok: true });
+
   const ownerTelegramId = bindings.VIRAN_BOOTSTRAP_ADMIN_TELEGRAM_ID;
   if (!ownerTelegramId || !/^\d{1,16}$/.test(ownerTelegramId) ||
       !Number.isSafeInteger(Number(ownerTelegramId)) || Number(ownerTelegramId) <= 0 ||
