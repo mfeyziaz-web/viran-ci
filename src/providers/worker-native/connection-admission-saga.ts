@@ -104,13 +104,12 @@ export async function admitWorkerConnection(
   const quotaSessionId = `${input.admissionId}:quota-session`;
   const grantId = `${input.admissionId}:first-grant`;
   const reserveCommandId = `${input.admissionId}:coordinator-reserve`;
-  const quotaCommandId = `${input.admissionId}:quota-admit`;
   const activateCommandId = `${input.admissionId}:coordinator-activate`;
   const closeCommandId = `${input.admissionId}:quota-close`;
   const abortCommandId = `${input.admissionId}:coordinator-abort`;
   const abortEvidenceId = `${input.admissionId}:pre-relay-abort`;
 
-  if ([connectionId, quotaSessionId, grantId, reserveCommandId, quotaCommandId,
+  if ([connectionId, quotaSessionId, grantId, reserveCommandId,
     activateCommandId, closeCommandId, abortCommandId, abortEvidenceId].some(id => !validId(id))) {
     return { status: "rejected", stage: "coordinator_reserve", code: "derived_identity_too_long", relayStarted: false };
   }
