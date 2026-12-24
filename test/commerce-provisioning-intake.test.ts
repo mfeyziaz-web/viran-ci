@@ -209,7 +209,7 @@ describe("commerce provisioning job runner", () => {
 
   it("does not complete before activation and dead-letters at the attempt limit", async () => {
     const { db, jobId, intakeNow } = await queueOneJob("commerce-job-terminal-");
-    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1 });
+    const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1, jobId });
     expect(claimed.status).toBe("claimed");
     if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
 
