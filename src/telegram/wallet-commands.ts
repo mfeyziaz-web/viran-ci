@@ -78,7 +78,7 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
       `قیمت: ${formatToman(product.priceIrr)} تومان`
     );
   }
-  return lines.join("\n").slice(0, 3000);
+  return lines.join("\\n").slice(0, 3000);
 }
 
 function formatToman(amountIrr: number): string {
@@ -94,10 +94,10 @@ function parseAmount(value: string | undefined): number | null {
   const normalized = value
     .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
     .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-    .replace(/[,_٬\s]/g, "");
-  if (!/^\d+$/.test(normalized)) return null;
+    .replace(/[,_٬\\s]/g, "");
+  if (!/^\\d+$/.test(normalized)) return null;
   const amount = Number(normalized);
-  return Number.isSafeInteger(amount) && amount > 0 && amount <= MAX_IRR
+  return Number.isSafeInteger(amount) && amount > 0 && amount <= MAX_TOMAN
     ? amount
     : null;
 }
@@ -183,7 +183,7 @@ export async function handleTelegramWalletCommand(
   const rawText = typeof message.text === "string"
     ? message.text
     : typeof message.caption === "string" ? message.caption : "";
-  const parts = rawText.trim().split(/\s+/).filter(Boolean);
+  const parts = rawText.trim().split(/\\s+/).filter(Boolean);
   if (!parts.length) return false;
   const command = (parts[0] ?? "").split("@")[0]?.toLowerCase();
   const supported = new Set([
@@ -200,7 +200,7 @@ export async function handleTelegramWalletCommand(
 
   if (command === "/help") {
     await reply(token, chat.id,
-      "فرمان‌ها:\n/start — شروع و ساخت حساب\n/wallet — موجودی کیف پول\n/deposit مبلغ‌به‌تومان توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\n/mydeposits — وضعیت واریزهای من\n\nفرمان‌های مالی:\n/deposits — صف درخواست‌های واریز\n/receipt شناسه — دریافت رسید\n/approve شناسه توضیح — تأیید واریز\n/reject شناسه توضیح — رد واریز",
+      "فرمان‌ها:\\n/start — شروع و ساخت حساب\\n/wallet — موجودی کیف پول\\n/deposit مبلغ‌به‌تومان توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\\n/mydeposits — وضعیت واریزهای من\\n\\nفرمان‌های مالی:\\n/deposits — صف درخواست‌های واریز\\n/receipt شناسه — دریافت رسید\\n/approve شناسه توضیح — تأیید واریز\\n/reject شناسه توضیح — رد واریز",
       telegramFetch);
     return true;
   }
@@ -228,20 +228,20 @@ export async function handleTelegramWalletCommand(
       });
       const wallet = await getCustomerWalletSummary(bindings.DB, customer.userId);
       const greeting = command === "/start"
-        ? "حساب VIRAN شما آماده است.\n"
+        ? "حساب VIRAN شما آماده است.\\n"
         : "";
       let catalogText = "";
       if (command === "/start") {
         try {
-          catalogText = "\n\n" + formatCatalog(await listActiveProducts(
+          catalogText = "\\n\\n" + formatCatalog(await listActiveProducts(
             { DB: bindings.DB }, { nowMs: now, limit: 10 }
           ));
         } catch {
-          catalogText = "\n\nنمایش بسته‌ها فعلاً ممکن نیست.";
+          catalogText = "\\n\\nنمایش بسته‌ها فعلاً ممکن نیست.";
         }
       }
       await reply(token, chat.id,
-        `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\n\nبرای راهنما /help را بفرست.`,
+        `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\\n\\nبرای راهنما /help را بفرست.`,
         telegramFetch);
       return true;
     }
@@ -250,7 +250,7 @@ export async function handleTelegramWalletCommand(
       const amount = parseAmount(parts[1]);
       if (amount === null) {
         await reply(token, chat.id,
-          "فرمت صحیح: /deposit مبلغ توضیح\nمثال: /deposit 250000 واریز بانکی (مبلغ به تومان)",
+          "فرمت صحیح: /deposit مبلغ توضیح\\nمثال: /deposit 250000 واریز بانکی (مبلغ به تومان)",
           telegramFetch);
         return true;
       }
@@ -270,7 +270,7 @@ export async function handleTelegramWalletCommand(
         customerNote: note
       });
       await reply(token, chat.id,
-        `درخواست واریز ثبت شد.\nشناسه: ${result.depositRequestId}\nمبلغ: ${formatToman(amount * 10)}\nوضعیت: در انتظار بررسی مالی`,
+        `درخواست واریز ثبت شد.\\nشناسه: ${result.depositRequestId}\\nمبلغ: ${formatToman(amount * 10)}\\nوضعیت: در انتظار بررسی مالی`,
         telegramFetch);
       return true;
     }
@@ -279,8 +279,8 @@ export async function handleTelegramWalletCommand(
       const deposits = await listCustomerDepositRequests(bindings.DB, customer.userId, 5);
       const output = deposits.length
         ? deposits.map(item =>
-            `• ${item.id}\n  ${formatToman(item.amountIrr)} — ${item.status}${item.receiptAttached ? " — رسید ثبت شده" : ""}`
-          ).join("\n")
+            `• ${item.id}\\n  ${formatToman(item.amountIrr)} — ${item.status}${item.receiptAttached ? " — رسید ثبت شده" : ""}`
+          ).join("\\n")
         : "هنوز درخواست واریزی ثبت نکرده‌ای.";
       await reply(token, chat.id, output, telegramFetch);
       return true;
@@ -290,8 +290,8 @@ export async function handleTelegramWalletCommand(
       const queue = await listFinanceDepositQueue(bindings.DB, customer.userId, now, 10);
       const output = queue.length
         ? queue.map(item =>
-            `• ${item.id}\n  ${formatToman(item.amountIrr)} — ${item.customerName ?? "مشتری"} — ${item.status}${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}${item.customerNote ? `\n  توضیح: ${item.customerNote.slice(0, 120)}` : ""}`
-          ).join("\n")
+            `• ${item.id}\\n  ${formatToman(item.amountIrr)} — ${item.customerName ?? "مشتری"} — ${item.status}${item.receiptAttached ? " — رسید دارد" : " — بدون رسید"}${item.customerNote ? `\\n  توضیح: ${item.customerNote.slice(0, 120)}` : ""}`
+          ).join("\\n")
         : "درخواست واریز در انتظار بررسی وجود ندارد.";
       await reply(token, chat.id, output, telegramFetch);
       return true;
