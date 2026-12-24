@@ -178,6 +178,35 @@ describe("Telegram wallet commands", () => {
     expect(sent.at(-1)?.payload.photo).toBe("finance-view-photo");
   });
 
+  it("keeps deposit submission idempotent when Telegram rejects the success reply", async () => {
+    const id = telegramId();
+    const update = makeUpdate(id, 11010, "/deposit 25000 retry-safety");
+    const rejectedTelegramFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ ok: false, description: "temporary failure" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+
+    await expect(handleTelegramWalletCommand(
+      update, bindings, rejectedTelegramFetch
+    )).rejects.toThrow("telegram_api_request_failed");
+
+    const identity = await db.prepare(
+      "SELECT user_id FROM user_identities WHERE provider = 'telegram' AND provider_user_id = ?"
+    ).bind(String(id)).first<{ user_id: string }>();
+    const beforeRetry = await db.prepare(
+      "SELECT id, amount_irr AS amountIrr FROM deposit_requests WHERE user_id = ?"
+    ).bind(identity?.user_id).all<{ id: string; amountIrr: number }>();
+    expect(beforeRetry.results).toHaveLength(1);
+    expect(beforeRetry.results[0]?.amountIrr).toBe(250000);
+
+    await handleTelegramWalletCommand(update, bindings, telegramFetch);
+    const afterRetry = await db.prepare(
+      "SELECT id FROM deposit_requests WHERE user_id = ?"
+    ).bind(identity?.user_id).all<{ id: string }>();
+    expect(afterRetry.results).toHaveLength(1);
+  });
+
   it("ignores group messages and unsupported commands", async () => {
     const id = telegramId();
     const group = {
