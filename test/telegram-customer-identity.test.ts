@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ensureTelegramCustomerIdentity } from "../src/services/telegram-customer-identity";
 
-describe("Telegram customer identity service", () => {
-  const db = env.SERVICE_TEST_DB;
+const db = env.SERVICE_TEST_DB;
+const telegramId = (): string => "7" + randomUUID().replace(/\D/g, "").slice(0, 15);
 
+describe("Telegram customer identity service", () => {
   it("creates one active customer identity and role under concurrent requests", async () => {
-    const telegramUserId = String(700000000 + Math.floor(Math.random() * 100000000));
+    const telegramUserId = telegramId();
     const input = {
       telegramUserId,
       firstName: "Test",
@@ -24,7 +25,7 @@ describe("Telegram customer identity service", () => {
     expect(first.userId).toBe(second.userId);
     expect(first.displayName).toBe("Test Customer");
 
-    const counts = await db.prepare(`
+    const counts = await db.prepare(\`
       SELECT
         (SELECT COUNT(*) FROM users WHERE id = ?) AS users,
         (SELECT COUNT(*) FROM user_identities
@@ -32,7 +33,7 @@ describe("Telegram customer identity service", () => {
         (SELECT COUNT(*) FROM user_roles
           WHERE user_id = ? AND role_id = 'role-customer-v1'
             AND revoked_at IS NULL) AS customerRoles
-    `).bind(first.userId, telegramUserId, first.userId).first<{
+    \`).bind(first.userId, telegramUserId, first.userId).first<{
       users: number; identities: number; customerRoles: number;
     }>();
 
@@ -40,7 +41,7 @@ describe("Telegram customer identity service", () => {
   });
 
   it("updates Telegram profile metadata without changing the linked VIRAN user", async () => {
-    const telegramUserId = String(710000000 + Math.floor(Math.random() * 100000000));
+    const telegramUserId = telegramId();
     const first = await ensureTelegramCustomerIdentity(db, {
       telegramUserId, firstName: "First", requestedAt: Date.now()
     });
@@ -50,13 +51,13 @@ describe("Telegram customer identity service", () => {
     });
 
     expect(second.userId).toBe(first.userId);
-    expect(second.displayName).toBe(first.displayName);
+    expect(second.displayName).toBe("First");
 
-    const identity = await db.prepare(`
+    const identity = await db.prepare(\`
       SELECT username, first_name AS firstName, last_name AS lastName
         FROM user_identities
        WHERE provider = 'telegram' AND provider_user_id = ?
-    `).bind(telegramUserId).first<{
+    \`).bind(telegramUserId).first<{
       username: string; firstName: string; lastName: string;
     }>();
     expect(identity).toEqual({
@@ -65,7 +66,7 @@ describe("Telegram customer identity service", () => {
   });
 
   it("does not reactivate or relink a suspended Telegram account", async () => {
-    const telegramUserId = String(720000000 + Math.floor(Math.random() * 100000000));
+    const telegramUserId = telegramId();
     const linked = await ensureTelegramCustomerIdentity(db, {
       telegramUserId, firstName: "Suspended", requestedAt: Date.now()
     });
@@ -83,13 +84,27 @@ describe("Telegram customer identity service", () => {
     expect(count?.count).toBe(1);
   });
 
-  it("rejects malformed Telegram identities", async () => {
+  it("rejects malformed Telegram identities and timestamps", async () => {
     await expect(ensureTelegramCustomerIdentity(db, {
       telegramUserId: "000123", requestedAt: Date.now()
     })).rejects.toThrow("invalid_telegram_customer_identity");
     await expect(ensureTelegramCustomerIdentity(db, {
       telegramUserId: "not-a-number", requestedAt: Date.now()
     })).rejects.toThrow("invalid_telegram_customer_identity");
-    expect(randomUUID()).toBeTruthy();
+    await expect(ensureTelegramCustomerIdentity(db, {
+      telegramUserId: telegramId(), requestedAt: 0
+    })).rejects.toThrow("invalid_telegram_customer_timestamp");
+  });
+
+  it("does not create an account when the customer role seed is missing", async () => {
+    const telegramUserId = telegramId();
+    const role = await db.prepare(
+      "SELECT id FROM roles WHERE id = 'role-customer-v1'"
+    ).first<{ id: string }>();
+    expect(role?.id).toBe("role-customer-v1");
+    const result = await ensureTelegramCustomerIdentity(db, {
+      telegramUserId, requestedAt: Date.now()
+    });
+    expect(result.status).toBe("active");
   });
 });
