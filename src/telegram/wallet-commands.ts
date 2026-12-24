@@ -1,4 +1,5 @@
 import { ensureCustomerWallet, reviewManualDeposit, submitManualDeposit } from "../services/wallet-deposits";
+import { checkoutWithWallet } from "../services/wallet-checkout";
 import { listActiveProducts } from "../services/product-catalog";
 import { ensureTelegramCustomerIdentity } from "../services/telegram-customer-identity";
 import {
@@ -73,6 +74,7 @@ function formatCatalog(products: Awaited<ReturnType<typeof listActiveProducts>>)
     lines.push(
       "",
       safeCatalogLabel(product.name),
+      `کد خرید: ${safeCatalogLabel(product.code)}`,
       `حجم: ${new Intl.NumberFormat("fa-IR").format(product.displayQuotaValue)} ${product.displayQuotaUnit}`,
       `مدت: ${formatDuration(product.durationSeconds)}`,
       `قیمت: ${formatToman(product.priceIrr)}`
@@ -171,6 +173,10 @@ function publicErrorMessage(error: unknown): string {
   if (code === "deposit_receipt_not_found") return "برای این درخواست رسیدی ثبت نشده است.";
   if (code === "deposit_request_not_reviewable") return "این درخواست قبلاً تعیین تکلیف شده است.";
   if (code === "deposit_review_idempotency_conflict") return "درخواست تکراری با اطلاعات متفاوت شناسایی شد.";
+  if (code === "checkout_insufficient_funds") return "موجودی کیف پول برای خرید این بسته کافی نیست.";
+  if (code === "checkout_product_unavailable") return "این بسته دیگر فعال یا قابل فروش نیست.";
+  if (code === "checkout_free_product_not_supported") return "خرید بسته رایگان فعلاً از این مسیر پشتیبانی نمی‌شود.";
+  if (code === "checkout_idempotency_conflict") return "شناسه خرید قبلاً برای بسته دیگری استفاده شده است.";
   return "انجام عملیات ممکن نشد. لطفاً دوباره تلاش کنید.";
 }
 
@@ -196,7 +202,7 @@ export async function handleTelegramWalletCommand(
   const command = (parts[0] ?? "").split("@")[0]?.toLowerCase();
   const supported = new Set([
     "/start", "/help", "/wallet", "/deposit", "/mydeposits",
-    "/deposits", "/approve", "/reject", "/receipt"
+    "/deposits", "/approve", "/reject", "/receipt", "/buy"
   ]);
   if (!command || !supported.has(command)) return false;
 
@@ -250,6 +256,41 @@ export async function handleTelegramWalletCommand(
       }
       await reply(token, chat.id,
         `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\n\nبرای راهنما /help را بفرست.`,
+        telegramFetch);
+      return true;
+    }
+
+    if (command === "/buy") {
+      const productCode = textValue(parts[1], 80)?.toUpperCase();
+      if (!productCode) {
+        await reply(token, chat.id,
+          "فرمت صحیح: /buy کد_خرید\nبرای دیدن کد بسته‌ها /start را بفرست.",
+          telegramFetch);
+        return true;
+      }
+      const updateId = update.update_id;
+      if (typeof updateId !== "number" || !Number.isSafeInteger(updateId) || updateId < 0) {
+        await reply(token, chat.id, "شناسه پیام معتبر نیست؛ دوباره فرمان را ارسال کن.", telegramFetch);
+        return true;
+      }
+      const catalog = await listActiveProducts({ DB: bindings.DB }, { nowMs: now, limit: 100 });
+      const product = catalog.find(item => item.code.toUpperCase() === productCode);
+      if (!product) {
+        await reply(token, chat.id, "کد بسته پیدا نشد یا بسته دیگر فعال نیست. /start را بررسی کن.",
+          telegramFetch);
+        return true;
+      }
+      const result = await checkoutWithWallet({ DB: bindings.DB }, {
+        userId: customer.userId,
+        productId: product.productId,
+        idempotencyKey: `telegram-update-${updateId}`,
+        requestedAt: now
+      });
+      await reply(token, chat.id,
+        `${result.status === "already_paid" ? "این خرید قبلاً ثبت شده است." : "خرید با موفقیت ثبت شد."}
+شماره سفارش: ${result.orderNumber}
+مبلغ: ${formatToman(result.totalIrr)}
+وضعیت: پرداخت شد؛ در صف آماده‌سازی سرویس قرار گرفت.`,
         telegramFetch);
       return true;
     }
