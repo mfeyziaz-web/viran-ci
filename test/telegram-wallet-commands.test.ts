@@ -86,13 +86,13 @@ describe("Telegram wallet commands", () => {
     expect(handled).toBe(true);
     expect(sent.at(-1)?.payload.text).toContain("درخواست واریز ثبت شد");
 
-    const row = await db.prepare(\`
+    const row = await db.prepare(`
       SELECT d.amount_irr AS amountIrr, d.receipt_file_id AS receiptFileId,
              d.customer_note AS customerNote, d.status
         FROM deposit_requests d
         JOIN user_identities ui ON ui.user_id = d.user_id
        WHERE ui.provider = 'telegram' AND ui.provider_user_id = ?
-    \`).bind(String(id)).first<{
+    `).bind(String(id)).first<{
       amountIrr: number; receiptFileId: string; customerNote: string; status: string;
     }>();
     expect(row).toEqual({
@@ -137,7 +137,7 @@ describe("Telegram wallet commands", () => {
     if (!deposit) throw new Error("test_deposit_missing");
 
     await handleTelegramWalletCommand(
-      makeUpdate(financeTelegramId, 10006, \`/approve \${deposit?.id} رسید بررسی شد\`),
+      makeUpdate(financeTelegramId, 10006, `/approve ${deposit?.id} رسید بررسی شد`),
       bindings,
       telegramFetch
     );
@@ -150,7 +150,7 @@ describe("Telegram wallet commands", () => {
       "UPDATE deposit_requests SET receipt_file_id = 'photo:finance-view-photo' WHERE id = ?"
     ).bind(deposit?.id).run();
     await handleTelegramWalletCommand(
-      makeUpdate(financeTelegramId, 10007, \`/receipt \${deposit?.id}\`),
+      makeUpdate(financeTelegramId, 10007, `/receipt ${deposit?.id}`),
       bindings,
       telegramFetch
     );
