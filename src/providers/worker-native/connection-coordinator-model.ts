@@ -382,7 +382,7 @@ export function beginConnectionClose(
     return { ok: false, state, code: "invalid_close_request" };
   }
   if (record.state === "closed") return { ok: false, state, code: "connection_already_closed" };
-  if (record.state === "pending") return { ok: false, state, code: "pending_connection_cannot_be_revoked" };
+  if (record.state === "pending") return { ok: false, state, code: "connection_not_active" };
   if (record.fencingToken !== input.fencingToken) {
     return { ok: false, state, code: "stale_fencing_token" };
   }
@@ -444,6 +444,7 @@ export function revokeConnection(
   if (!record) return { ok: false, state, code: "connection_not_found" };
   if (!validFence(input.fencingToken)) return { ok: false, state, code: "invalid_fencing_token" };
   if (record.state === "closed") return { ok: false, state, code: "connection_already_closed" };
+  if (record.state === "pending") return { ok: false, state, code: "pending_connection_cannot_be_revoked" };
   if (record.fencingToken !== input.fencingToken) {
     return { ok: false, state, code: "stale_fencing_token" };
   }
