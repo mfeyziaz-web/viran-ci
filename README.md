@@ -80,7 +80,8 @@ npm run dev
 - [x] تدوین چک‌لیست و گیت‌های ایمنی محیط Production مستقل
 - [x] ایجاد migration اولیه نسخه‌دار از Schema یکپارچه
 - [x] آزمون اجرای migration اولیه روی D1 محلی Miniflare و بررسی Triggerهای حیاتی
-- [ ] سبزشدن کامل CI Runtime و ممیزی نهایی Production
+- [x] سبزشدن کامل CI خودکار (SQLite، Typecheck، Migration integration و Worker Runtime؛ اجرای `51575314723`)
+- [ ] ممیزی نهایی Production و تکمیل گیت‌های عملیاتی
 - [ ] اتصال امن D1 برای محیط عملیاتی و تثبیت لایه داده
 - [ ] پیاده‌سازی هسته و آزمون‌ها
 - [ ] پیاده‌سازی ربات تلگرام
