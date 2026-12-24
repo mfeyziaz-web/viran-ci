@@ -156,3 +156,55 @@ export async function listFinanceDepositQueue(
     receiptAttached: row.receiptAttached === 1
   }));
 }
+
+
+export interface FinanceDepositReceipt {
+  depositRequestId: string;
+  receiptFileRef: string;
+  customerName: string | null;
+  amountIrr: number;
+}
+
+export async function getFinanceDepositReceipt(
+  db: D1Database,
+  actorUserId: string,
+  depositRequestId: string,
+  now: number
+): Promise<FinanceDepositReceipt> {
+  if (!depositRequestId || depositRequestId.length > 128) {
+    throw new Error("invalid_deposit_request_id");
+  }
+  if (!Number.isSafeInteger(now) || now <= 0) {
+    throw new Error("invalid_finance_query_timestamp");
+  }
+
+  const allowed = await db.prepare(\`
+    SELECT 1 AS allowed
+      FROM users u
+      JOIN user_roles ur ON ur.user_id = u.id
+      JOIN roles r ON r.id = ur.role_id AND r.code = 'finance'
+      JOIN role_permissions rp ON rp.role_id = ur.role_id
+      JOIN permissions p ON p.id = rp.permission_id
+     WHERE u.id = ? AND u.status = 'active'
+       AND ur.assigned_at <= ? AND ur.revoked_at IS NULL
+       AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+       AND p.code = 'finance.deposits.read'
+     LIMIT 1
+  \`).bind(actorUserId, now, now).first<{ allowed: number }>();
+
+  if (allowed?.allowed !== 1) {
+    throw new Error("deposit_queue_permission_denied");
+  }
+
+  const receipt = await db.prepare(\`
+    SELECT d.id AS depositRequestId, d.receipt_file_id AS receiptFileRef,
+           d.amount_irr AS amountIrr, u.display_name AS customerName
+      FROM deposit_requests d
+      JOIN users u ON u.id = d.user_id
+     WHERE d.id = ?
+  \`).bind(depositRequestId).first<FinanceDepositReceipt>();
+
+  if (!receipt) throw new Error("deposit_request_not_found");
+  if (!receipt.receiptFileRef) throw new Error("deposit_receipt_not_found");
+  return receipt;
+}
