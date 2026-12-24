@@ -108,6 +108,7 @@ export async function listFinanceDepositQueue(
     SELECT 1 AS allowed
       FROM users u
       JOIN user_roles ur ON ur.user_id = u.id
+      JOIN roles r ON r.id = ur.role_id AND r.code = 'finance'
       JOIN role_permissions rp ON rp.role_id = ur.role_id
       JOIN permissions p ON p.id = rp.permission_id
      WHERE u.id = ? AND u.status = 'active'
