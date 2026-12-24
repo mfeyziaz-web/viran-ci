@@ -335,7 +335,7 @@ describe("pure Connection Coordinator model", () => {
     });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    const secondState = reserveConnection(createConnectionCoordinator(IDENTITY.workerId), {
+    const secondState = reserveConnection(first.state, {
       ...IDENTITY,
       connectionId: "connection-00000002",
       commandId: "reserve-command-0002",
