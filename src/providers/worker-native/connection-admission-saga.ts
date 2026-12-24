@@ -34,9 +34,9 @@ export type ConnectionAdmissionResult =
     }
   | {
       status: "rejected";
-      stage: "coordinator_reserve" | "quota_admission";
+      stage: "coordinator_reserve" | "quota_admission" | "coordinator_activate";
       code: string;
-      reservationAborted: true;
+      reservationAborted?: true;
       relayStarted: false;
     }
   | {
@@ -97,8 +97,7 @@ export async function admitWorkerConnection(
 ): Promise<ConnectionAdmissionResult> {
   const invalid = validateInput(input);
   if (invalid) {
-    return { status: "rejected", stage: "coordinator_reserve", code: invalid,
-      reservationAborted: true, relayStarted: false };
+    return { status: "rejected", stage: "coordinator_reserve", code: invalid, relayStarted: false };
   }
 
   const connectionId = `${input.admissionId}:connection`;
@@ -113,8 +112,7 @@ export async function admitWorkerConnection(
 
   if ([connectionId, quotaSessionId, grantId, reserveCommandId, quotaCommandId,
     activateCommandId, closeCommandId, abortCommandId, abortEvidenceId].some(id => !validId(id))) {
-    return { status: "rejected", stage: "coordinator_reserve", code: "derived_identity_too_long",
-      reservationAborted: true, relayStarted: false };
+    return { status: "rejected", stage: "coordinator_reserve", code: "derived_identity_too_long", relayStarted: false };
   }
 
   const identity = {
@@ -149,8 +147,7 @@ export async function admitWorkerConnection(
       code: "coordinator_reserve_response_unknown", relayStarted: false };
   }
   if (!reserved.ok) {
-    return { status: "rejected", stage: "coordinator_reserve", code: reserved.code,
-      reservationAborted: true, relayStarted: false };
+    return { status: "rejected", stage: "coordinator_reserve", code: reserved.code, relayStarted: false };
   }
 
   const quotaPayload = {
@@ -238,7 +235,7 @@ export async function admitWorkerConnection(
       return { status: "reconciliation_required", stage: "coordinator_abort",
         code: aborted.code, relayStarted: false };
     }
-    return { status: "rejected", stage: "coordinator_reserve",
+    return { status: "rejected", stage: "coordinator_activate",
       code: activated.code, reservationAborted: true, relayStarted: false };
   }
 
