@@ -8,6 +8,7 @@ on:
       - "scripts/**"
       - "docs/sql/**"
       - "docs/architecture/**"
+      - "docs/operations/**"
       - "migrations/**"
       - "package.json"
       - "package-lock.json"
