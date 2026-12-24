@@ -119,10 +119,11 @@ export async function ensureTelegramCustomerIdentity(
       JOIN roles r ON r.id = ur.role_id AND r.id = ?
      WHERE ui.provider = 'telegram' AND ui.provider_user_id = ?
        AND u.status = 'active'
+       AND ur.assigned_at <= ?
        AND ur.revoked_at IS NULL
        AND (ur.expires_at IS NULL OR ur.expires_at > ?)
      LIMIT 1
-  `).bind(CUSTOMER_ROLE_ID, input.telegramUserId, input.requestedAt).first<{
+  `).bind(CUSTOMER_ROLE_ID, input.telegramUserId, input.requestedAt, input.requestedAt).first<{
     userId: string;
     displayName: string | null;
   }>();
