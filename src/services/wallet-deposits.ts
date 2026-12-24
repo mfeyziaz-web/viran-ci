@@ -282,56 +282,41 @@ export async function reviewManualDeposit(
     const results = await env.DB.batch([
       env.DB.prepare(`
         UPDATE deposit_requests
-           SET status = 'under_review', reviewed_by = ?, reviewed_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'submitted'
-           AND EXISTS (
-           SELECT 1
-             FROM users u
-             JOIN user_roles ur ON ur.user_id = u.id
-             JOIN role_permissions rp ON rp.role_id = ur.role_id
-             JOIN permissions p ON p.id = rp.permission_id
-            WHERE u.id = ?
-              AND u.status = 'active'
-              AND ur.assigned_at <= ?
-              AND ur.revoked_at IS NULL
-              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
-              AND p.code = 'finance.deposits.review'
-         )
-      `).bind(input.actorUserId, input.requestedAt, input.requestedAt, input.depositRequestId,
-        input.actorUserId, authorizationAt, authorizationAt),
-      env.DB.prepare(`
-        UPDATE deposit_requests
            SET status = 'rejected', reviewed_by = ?, reviewed_at = ?,
                rejection_reason = ?, updated_at = ?
-         WHERE id = ? AND status = 'under_review'
-           AND reviewed_by = ?
+         WHERE id = ?
+           AND (
+             status = 'submitted'
+             OR (status = 'under_review' AND reviewed_by = ?)
+           )
            AND EXISTS (
-           SELECT 1
-             FROM users u
-             JOIN user_roles ur ON ur.user_id = u.id
-             JOIN role_permissions rp ON rp.role_id = ur.role_id
-             JOIN permissions p ON p.id = rp.permission_id
-            WHERE u.id = ?
-              AND u.status = 'active'
-              AND ur.assigned_at <= ?
-              AND ur.revoked_at IS NULL
-              AND (ur.expires_at IS NULL OR ur.expires_at > ?)
-              AND p.code = 'finance.deposits.review'
-         )
+             SELECT 1
+               FROM users u
+               JOIN user_roles ur ON ur.user_id = u.id
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+              WHERE u.id = ?
+                AND u.status = 'active'
+                AND ur.assigned_at <= ?
+                AND ur.revoked_at IS NULL
+                AND (ur.expires_at IS NULL OR ur.expires_at > ?)
+                AND p.code = 'finance.deposits.review'
+           )
       `).bind(input.actorUserId, input.requestedAt, input.reason.trim(),
-        input.requestedAt, input.depositRequestId, input.actorUserId, input.actorUserId,
-        authorizationAt, authorizationAt),
+        input.requestedAt, input.depositRequestId, input.actorUserId,
+        input.actorUserId, authorizationAt, authorizationAt),
       env.DB.prepare(`
         INSERT INTO audit_logs
           (id, actor_user_id, action, target_type, target_id, reason, metadata_json, created_at)
         SELECT ?, ?, 'finance.deposit.review', 'deposit_request', ?, ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM deposit_requests WHERE id = ? AND status = 'rejected')
+         WHERE EXISTS (SELECT 1 FROM deposit_requests WHERE id = ? AND status = 'rejected'
+                        AND reviewed_by = ?)
       `).bind(auditId, input.actorUserId, input.depositRequestId, input.reason.trim(),
         JSON.stringify({ idempotency_key: input.idempotencyKey, request_hash: requestHash, decision: "reject" }),
-        input.requestedAt, input.depositRequestId)
+        input.requestedAt, input.depositRequestId, input.actorUserId)
     ]);
-    if (results.length !== 3 || results[0]?.meta.changes !== 1 ||
-        results[1]?.meta.changes !== 1 || results[2]?.meta.changes !== 1) {
+    if (results.length !== 2 || results[0]?.meta.changes !== 1 ||
+        results[1]?.meta.changes !== 1) {
       throw new Error("deposit_rejection_not_applied");
     }
     return { depositRequestId: input.depositRequestId, status: "rejected" };
