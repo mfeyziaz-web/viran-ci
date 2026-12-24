@@ -13,7 +13,8 @@ export type ConnectionState =
   | "closing"
   | "uncertain"
   | "revoked"
-  | "closed";
+  | "closed"
+  | "aborted";
 
 export type ConnectionRecord = {
   connectionId: string;
@@ -31,6 +32,8 @@ export type ConnectionRecord = {
   fencingToken: number;
   closeEvidenceId: string | null;
   closedAtMs: number | null;
+  abortEvidenceId: string | null;
+  abortedAtMs: number | null;
 };
 
 export type ConnectionCommandType =
@@ -40,7 +43,8 @@ export type ConnectionCommandType =
   | "begin_close"
   | "confirm_close"
   | "revoke"
-  | "mark_uncertain";
+  | "mark_uncertain"
+  | "abort_pending";
 
 export type ConnectionCommandReceipt = {
   commandId: string;
@@ -123,7 +127,7 @@ export function createConnectionCoordinator(workerId: string): ConnectionCoordin
 
 /** A slot is retained until an explicit, valid Relay-close confirmation. */
 export function connectionOccupiesSlot(record: ConnectionRecord): boolean {
-  return record.state !== "closed";
+  return record.state !== "closed" && record.state !== "aborted";
 }
 
 export function occupiedConnectionCount(state: ConnectionCoordinatorState): number {
@@ -152,7 +156,9 @@ export function connectionCoordinatorInvariantHolds(
       if (record.leaseExpiresAtMs !== null ||
           record.lastRenewedAtMs !== null ||
           record.closeEvidenceId !== null ||
-          record.closedAtMs !== null) return false;
+          record.closedAtMs !== null ||
+          record.abortEvidenceId !== null ||
+          record.abortedAtMs !== null) return false;
     } else if (record.state === "active" || record.state === "closing" ||
                record.state === "uncertain" || record.state === "revoked") {
       if (!validTimestamp(record.leaseExpiresAtMs ?? -1) ||
@@ -160,13 +166,25 @@ export function connectionCoordinatorInvariantHolds(
           (record.lastRenewedAtMs as number) < record.createdAtMs ||
           (record.leaseExpiresAtMs as number) <= (record.lastRenewedAtMs as number) ||
           record.closeEvidenceId !== null ||
-          record.closedAtMs !== null) return false;
+          record.closedAtMs !== null ||
+          record.abortEvidenceId !== null ||
+          record.abortedAtMs !== null) return false;
     } else if (record.state === "closed") {
       if (!validId(record.closeEvidenceId) ||
           !validTimestamp(record.closedAtMs ?? -1) ||
           record.leaseExpiresAtMs === null ||
           record.lastRenewedAtMs === null ||
+          record.abortEvidenceId !== null ||
+          record.abortedAtMs !== null ||
           (record.closedAtMs as number) < record.createdAtMs) return false;
+    } else if (record.state === "aborted") {
+      if (!validId(record.abortEvidenceId) ||
+          !validTimestamp(record.abortedAtMs ?? -1) ||
+          record.leaseExpiresAtMs !== null ||
+          record.lastRenewedAtMs !== null ||
+          record.closeEvidenceId !== null ||
+          record.closedAtMs !== null ||
+          (record.abortedAtMs as number) < record.createdAtMs) return false;
     } else {
       return false;
     }
@@ -290,9 +308,58 @@ export function reserveConnection(
     lastRenewedAtMs: null,
     fencingToken: input.fencingToken,
     closeEvidenceId: null,
-    closedAtMs: null
+    closedAtMs: null,
+    abortEvidenceId: null,
+    abortedAtMs: null
   };
   return commitCommand(state, input, "reserve", record);
+}
+
+/**
+ * Compensates a reservation only while it is pending and before Relay handoff.
+ * relayHandoff is an internal orchestration assertion, not cryptographic proof;
+ * this command must remain behind a trusted, non-public coordinator boundary.
+ */
+export function abortPendingConnection(
+  state: ConnectionCoordinatorState,
+  input: ConnectionCommandIdentity & {
+    connectionId: string;
+    fencingToken: number;
+    abortEvidenceId: string;
+    abortedAtMs: number;
+    relayHandoff: "not_started";
+  }
+): ConnectionResult<ConnectionRecord> {
+  const replay = resolveCommand<ConnectionRecord>(state, input, "abort_pending");
+  if (replay) return replay;
+  const record = findCurrentRecord(state, input.connectionId);
+  if (!record) return { ok: false, state, code: "connection_not_found" };
+  if (!validFence(input.fencingToken) ||
+      !validId(input.abortEvidenceId) ||
+      !validTimestamp(input.abortedAtMs) ||
+      input.relayHandoff !== "not_started") {
+    return { ok: false, state, code: "invalid_abort_evidence" };
+  }
+  if (record.state !== "pending") {
+    return { ok: false, state, code: "only_pending_connection_can_be_aborted" };
+  }
+  if (record.fencingToken !== input.fencingToken) {
+    return { ok: false, state, code: "stale_fencing_token" };
+  }
+  if (input.abortedAtMs < record.createdAtMs) {
+    return { ok: false, state, code: "invalid_abort_timestamp" };
+  }
+  if (Object.values(state.connections).some(connection =>
+    connection.abortEvidenceId === input.abortEvidenceId
+  )) {
+    return { ok: false, state, code: "abort_evidence_already_used" };
+  }
+  return commitCommand(state, input, "abort_pending", {
+    ...record,
+    state: "aborted",
+    abortEvidenceId: input.abortEvidenceId,
+    abortedAtMs: input.abortedAtMs
+  });
 }
 
 export function activateConnection(
