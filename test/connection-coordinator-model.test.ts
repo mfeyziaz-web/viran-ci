@@ -174,8 +174,8 @@ describe("pure Connection Coordinator model", () => {
   });
 
   it("releases a slot only after explicit close evidence", () => {
-    const state = activate(reserve());
-    expect(confirmConnectionClose(state, {
+    const pending = reserve();
+    expect(confirmConnectionClose(pending, {
       commandId: "close-confirm-too-early",
       payloadHash: "close-confirm-hash-0",
       connectionId: IDENTITY.connectionId,
@@ -184,16 +184,8 @@ describe("pure Connection Coordinator model", () => {
       closedAtMs: NOW + 2_000
     })).toMatchObject({ ok: false, code: "pending_connection_has_no_relay_close" });
 
-    const closing = beginConnectionClose(state, {
-      commandId: "close-start-command-2",
-      payloadHash: "close-start-hash-2",
-      connectionId: IDENTITY.connectionId,
-      fencingToken: 1,
-      nowMs: NOW + 2_000
-    });
-    if (!closing.ok) throw new Error(closing.code);
-
-    const closed = confirmConnectionClose(closing.state, {
+    const state = activate(pending);
+    const closed = confirmConnectionClose(state, {
       commandId: "close-confirm-command",
       payloadHash: "close-confirm-hash",
       connectionId: IDENTITY.connectionId,
