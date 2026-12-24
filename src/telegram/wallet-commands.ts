@@ -219,7 +219,7 @@ export async function handleTelegramWalletCommand(
 
   if (command === "/help") {
     await reply(token, chat.id,
-      "فرمان‌ها:\n/start — شروع و ساخت حساب\n/wallet — موجودی کیف پول\n/deposit مبلغ‌به‌تومان توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\n/mydeposits — وضعیت واریزهای من\n\nفرمان‌های مالی:\n/deposits — صف درخواست‌های واریز\n/receipt شناسه — دریافت رسید\n/approve شناسه توضیح — تأیید واریز\n/reject شناسه توضیح — رد واریز",
+      "فرمان‌ها:\n/start — شروع و ساخت حساب\n/wallet — موجودی کیف پول\n/deposit مبلغ‌به‌تومان توضیح — ثبت واریز دستی (می‌توانی رسید را همراه پیام بفرستی)\n/mydeposits — وضعیت واریزهای من\n/buy کد_بسته — خرید بسته با کیف پول\n\nفرمان‌های مالی:\n/deposits — صف درخواست‌های واریز\n/receipt شناسه — دریافت رسید\n/approve شناسه توضیح — تأیید واریز\n/reject شناسه توضیح — رد واریز",
       telegramFetch);
     return true;
   }
