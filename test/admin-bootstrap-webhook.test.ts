@@ -243,6 +243,24 @@ describe("Telegram initial administrator webhook", () => {
     expect(sentMessages.filter((message) => message.text.includes("با موفقیت ایجاد شد"))).toHaveLength(1);
   });
 
+  it("returns a retryable response when Telegram rejects a webhook reply", async () => {
+    const failedDelivery: typeof fetch = async () => new Response(
+      JSON.stringify({ ok: false, description: "temporary failure" }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+    const helpUpdate = updateFor(Number(ownerTelegramId), {
+      message: {
+        from: { id: Number(ownerTelegramId), is_bot: false },
+        chat: { id: Number(ownerTelegramId), type: "private" },
+        text: "/help"
+      }
+    });
+    const result = await handleTelegramWebhook(
+      makeRequest(helpUpdate), bindings, failedDelivery
+    );
+    expect(result.status).toBe(503);
+  });
+
   it("rejects unsupported method and path", async () => {
     const wrongMethod = await handleTelegramWebhook(
       makeRequest(updateFor(Number(ownerTelegramId)), { method: "GET" }),
