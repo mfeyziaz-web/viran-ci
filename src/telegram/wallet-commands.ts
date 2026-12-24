@@ -228,20 +228,20 @@ export async function handleTelegramWalletCommand(
       });
       const wallet = await getCustomerWalletSummary(bindings.DB, customer.userId);
       const greeting = command === "/start"
-        ? "حساب VIRAN شما آماده است.\\n"
+        ? "حساب VIRAN شما آماده است.\n"
         : "";
       let catalogText = "";
       if (command === "/start") {
         try {
-          catalogText = "\\n\\n" + formatCatalog(await listActiveProducts(
+          catalogText = "\n\n" + formatCatalog(await listActiveProducts(
             { DB: bindings.DB }, { nowMs: now, limit: 10 }
           ));
         } catch {
-          catalogText = "\\n\\nنمایش بسته‌ها فعلاً ممکن نیست.";
+          catalogText = "\n\nنمایش بسته‌ها فعلاً ممکن نیست.";
         }
       }
       await reply(token, chat.id,
-        `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\\n\\nبرای راهنما /help را بفرست.`,
+        `${greeting}موجودی کیف پول: ${formatToman(wallet.balanceIrr)}\nوضعیت: ${wallet.status === "active" ? "فعال" : "غیرفعال"}${catalogText}\n\nبرای راهنما /help را بفرست.`,
         telegramFetch);
       return true;
     }
