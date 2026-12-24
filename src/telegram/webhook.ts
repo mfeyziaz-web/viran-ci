@@ -122,8 +122,8 @@ function isStartCommand(update: TelegramUpdate) {
 
 function safeCatalogLabel(value: string): string {
   return value
-    .replace(/[\\u0000-\\u001f\\u007f]/g, " ")
-    .replace(/\\s+/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80) || "بسته اشتراک";
 }
