@@ -23,7 +23,7 @@ function makeUpdate(
         last_name: "Tester"
       },
       chat: { id: telegramUserId, type: "private" },
-      text,
+      ...(media.photo || media.document ? { caption: text } : { text }),
       ...media
     }
   };
