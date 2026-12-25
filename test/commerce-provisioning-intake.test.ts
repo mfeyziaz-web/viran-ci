@@ -10,7 +10,7 @@ import {
   retryCommerceProvisioningJob
 } from "../src/services/commerce-provisioning-job-runner";
 import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
-import { issueVlessCredential } from "../src/services/active-credential-issuance";
+import { issueVlessCredentialForCommerceJob } from "../src/services/active-credential-issuance";
 import { resolveActiveCredentialForCustomerSubscription } from "../src/services/active-credential-resolver";
 import { createCredentialDecryptor, type CredentialCryptoKey } from "../src/services/credential-crypto";
 import { parseCommerceCredentialIntentKeyring, encryptCommerceCredentialIntent, decryptCommerceCredentialIntent } from "../src/services/commerce-credential-intent-crypto";
@@ -327,7 +327,7 @@ describe("commerce credential intent D1 store", () => {
 
   if (!intentKeys) throw new Error("test_intent_keyring_invalid");
 
-  async function prepareJob(prefix: string) {
+  async function prepareJob(prefix: string, leaseMs = 30_000) {
     const { db, eventId, userId } = await createPaidOrder(prefix);
     const intakeNow = Date.now() + 100;
     const intake = await intakeNextCommerceProvisioningEvent(db, {
@@ -383,7 +383,7 @@ describe("commerce credential intent D1 store", () => {
 
     const claimed = await claimNextCommerceProvisioningJob(db, {
       now: now + 1,
-      leaseMs: 30_000,
+      leaseMs,
       jobId
     });
     if (claimed.status !== "claimed") throw new Error("test_intent_job_not_claimed");
@@ -467,11 +467,13 @@ describe("commerce credential intent D1 store", () => {
     expect(persisted?.ciphertext).not.toContain(payload.configText);
     expect(persisted?.ciphertext).not.toContain(payload.credentialUserId);
 
-    const issued = await issueVlessCredential({
+    const issued = await issueVlessCredentialForCommerceJob({
       DB: fixture.db,
       lookupKeys,
       encryptionKeys: credentialEncryptionKeys
     }, {
+      jobId: fixture.jobId,
+      lockToken: fixture.lockToken,
       subscriptionId: fixture.subscriptionId,
       assignmentId: fixture.assignmentId,
       workerId: fixture.workerId,
@@ -516,6 +518,260 @@ describe("commerce credential intent D1 store", () => {
         workerId: fixture.workerId
       }
     });
+  });
+
+  it("rejects an expired or reclaimed Job lease before credential issuance", async () => {
+    const fixture = await prepareJob("issuance-expired-lease-" + randomUUID(), 1);
+    const built = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Lease Expiry"
+    });
+    const idempotencyKey = "commerce-job-issuance-" + fixture.jobId;
+
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    const expired = await issueVlessCredentialForCommerceJob({
+      DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+    }, {
+      jobId: fixture.jobId,
+      lockToken: fixture.lockToken,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      vlessUserId: built.credentialUserId,
+      configText: built.configText,
+      idempotencyKey,
+      requestedAt: fixture.now + 20
+    });
+    expect(expired).toEqual({ status: "rejected", code: "job_lease_lost" });
+
+    const reclaimed = await claimNextCommerceProvisioningJob(fixture.db, {
+      now: Date.now() + 2, leaseMs: 30_000, jobId: fixture.jobId
+    });
+    if (reclaimed.status !== "claimed") throw new Error("test_issuance_job_not_reclaimed");
+
+    const stale = await issueVlessCredentialForCommerceJob({
+      DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+    }, {
+      jobId: fixture.jobId,
+      lockToken: fixture.lockToken,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      vlessUserId: built.credentialUserId,
+      configText: built.configText,
+      idempotencyKey,
+      requestedAt: fixture.now + 20
+    });
+    expect(stale).toEqual({ status: "rejected", code: "job_lease_lost" });
+
+    const currentOwner = await issueVlessCredentialForCommerceJob({
+      DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+    }, {
+      jobId: fixture.jobId,
+      lockToken: reclaimed.job.lockToken,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      vlessUserId: built.credentialUserId,
+      configText: built.configText,
+      idempotencyKey,
+      requestedAt: fixture.now + 20
+    });
+    expect(currentOwner.status).toBe("issued");
+
+    const count = await fixture.db.prepare(
+      "SELECT COUNT(*) AS count FROM subscription_credentials WHERE subscription_id = ?"
+    ).bind(fixture.subscriptionId).first<{ count: number }>();
+    expect(count?.count).toBe(1);
+  });
+
+  it("rolls back all credential writes if the Job lease expires inside the D1 batch", async () => {
+    const fixture = await prepareJob("issuance-mid-batch-expiry-" + randomUUID());
+    const built = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Mid Batch Expiry"
+    });
+    const triggerName = "test_expire_job_lease_" + randomUUID().replace(/-/g, "");
+    await fixture.db.prepare(`
+      CREATE TRIGGER ${triggerName}
+      AFTER INSERT ON subscription_credentials
+      BEGIN
+        UPDATE commerce_provisioning_jobs
+           SET locked_until = 0,
+               lock_token = 'test-reclaimed-during-issuance',
+               claimed_at = locked_until + 1,
+               attempt_count = attempt_count + 1
+         WHERE subscription_id = NEW.subscription_id;
+      END
+    `).run();
+
+    let result: Awaited<ReturnType<typeof issueVlessCredentialForCommerceJob>> | undefined;
+    try {
+      result = await issueVlessCredentialForCommerceJob({
+        DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+      }, {
+        jobId: fixture.jobId,
+        lockToken: fixture.lockToken,
+        subscriptionId: fixture.subscriptionId,
+        assignmentId: fixture.assignmentId,
+        workerId: fixture.workerId,
+        vlessUserId: built.credentialUserId,
+        configText: built.configText,
+        idempotencyKey: "commerce-job-mid-batch-" + fixture.jobId,
+        requestedAt: fixture.now + 20
+      });
+    } finally {
+      await fixture.db.prepare(`DROP TRIGGER ${triggerName}`).run();
+    }
+
+    expect(result).toEqual({ status: "rejected", code: "issuance_conflict" });
+    const credentials = await fixture.db.prepare(
+      "SELECT COUNT(*) AS count FROM subscription_credentials WHERE subscription_id = ?"
+    ).bind(fixture.subscriptionId).first<{ count: number }>();
+    const lookupHashes = await fixture.db.prepare(`
+      SELECT COUNT(*) AS count
+        FROM subscription_credential_lookup_hashes h
+        JOIN subscription_credentials c ON c.id = h.credential_id
+       WHERE c.subscription_id = ?
+    `).bind(fixture.subscriptionId).first<{ count: number }>();
+    const job = await fixture.db.prepare(
+      "SELECT lock_token AS lockToken, locked_until AS lockedUntil FROM commerce_provisioning_jobs WHERE id = ?"
+    ).bind(fixture.jobId).first<{ lockToken: string; lockedUntil: number }>();
+
+    expect(credentials?.count).toBe(0);
+    expect(lookupHashes?.count).toBe(0);
+    expect(job?.lockToken).toBe(fixture.lockToken);
+    expect(job?.lockedUntil).toBeGreaterThan(Date.now());
+  });
+
+  it("rolls back prior credential rotation if the Job is reclaimed inside the D1 batch", async () => {
+    const fixture = await prepareJob("issuance-rotation-rollback-" + randomUUID());
+    const firstBuilt = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Original Assignment"
+    });
+    const first = await issueVlessCredentialForCommerceJob({
+      DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+    }, {
+      jobId: fixture.jobId,
+      lockToken: fixture.lockToken,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      vlessUserId: firstBuilt.credentialUserId,
+      configText: firstBuilt.configText,
+      idempotencyKey: "commerce-job-original-" + fixture.jobId,
+      requestedAt: fixture.now + 5
+    });
+    if (first.status !== "issued") throw new Error("test_initial_credential_not_issued");
+
+    const account = await fixture.db.prepare(
+      "SELECT account_id AS accountId FROM worker_assignments WHERE id = ?"
+    ).bind(fixture.assignmentId).first<{ accountId: string }>();
+    if (!account) throw new Error("test_assignment_account_missing");
+
+    const nextWorkerId = fixture.workerId + "-next";
+    const nextAssignmentId = fixture.assignmentId + "-next";
+    const nextEndpointMetadata = JSON.stringify({
+      schemaVersion: 1,
+      protocol: "vless",
+      transport: "ws",
+      publicBaseUrl: "https://intent-edge-next.example.test",
+      webSocketPath: "/ws",
+      endpointRevision: "intent-endpoint-rev-2"
+    });
+    await fixture.db.batch([
+      fixture.db.prepare(
+        "UPDATE worker_assignments SET status = 'failed', ended_at = ? WHERE id = ? AND status = 'active'"
+      ).bind(fixture.now + 6, fixture.assignmentId),
+      fixture.db.prepare(`
+        INSERT INTO workers (
+          id, account_id, worker_name, service_url, status,
+          protocol_capabilities_json, vless_endpoint_metadata_json,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'https://intent-edge-next.example.test', 'active',
+                  '{"protocols":["vless"]}', ?, ?, ?)
+      `).bind(nextWorkerId, account.accountId, nextWorkerId,
+        nextEndpointMetadata, fixture.now + 6, fixture.now + 6),
+      fixture.db.prepare(`
+        INSERT INTO worker_assignments (
+          id, subscription_id, worker_id, account_id, generation, status,
+          operation_type, idempotency_key, created_at, activated_at
+        ) VALUES (?, ?, ?, ?, 2, 'active', 'normal', ?, ?, ?)
+      `).bind(nextAssignmentId, fixture.subscriptionId, nextWorkerId,
+        account.accountId, nextAssignmentId + "-key", fixture.now + 6, fixture.now + 6)
+    ]);
+
+    const nextBuilt = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge-next.example.test",
+      endpointMetadataJson: nextEndpointMetadata,
+      displayName: "Replacement Assignment"
+    });
+    const triggerName = "test_reclaim_during_rotation_" + randomUUID().replace(/-/g, "");
+    await fixture.db.prepare(`
+      CREATE TRIGGER ${triggerName}
+      AFTER INSERT ON subscription_credentials
+      BEGIN
+        UPDATE commerce_provisioning_jobs
+           SET locked_until = 0,
+               lock_token = 'test-reclaimed-during-rotation',
+               claimed_at = locked_until + 1,
+               attempt_count = attempt_count + 1
+         WHERE subscription_id = NEW.subscription_id;
+      END
+    `).run();
+
+    let result: Awaited<ReturnType<typeof issueVlessCredentialForCommerceJob>> | undefined;
+    try {
+      result = await issueVlessCredentialForCommerceJob({
+        DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
+      }, {
+        jobId: fixture.jobId,
+        lockToken: fixture.lockToken,
+        subscriptionId: fixture.subscriptionId,
+        assignmentId: nextAssignmentId,
+        workerId: nextWorkerId,
+        vlessUserId: nextBuilt.credentialUserId,
+        configText: nextBuilt.configText,
+        idempotencyKey: "commerce-job-replacement-" + fixture.jobId,
+        requestedAt: fixture.now + 10
+      });
+    } finally {
+      await fixture.db.prepare(`DROP TRIGGER ${triggerName}`).run();
+    }
+
+    expect(result).toEqual({ status: "rejected", code: "issuance_conflict" });
+    const credentials = await fixture.db.prepare(`
+      SELECT id, status, assignment_id AS assignmentId
+        FROM subscription_credentials
+       WHERE subscription_id = ?
+       ORDER BY credential_version
+    `).bind(fixture.subscriptionId).all<{
+      id: string; status: string; assignmentId: string;
+    }>();
+    expect(credentials.results).toEqual([{
+      id: first.credentialId,
+      status: "active",
+      assignmentId: fixture.assignmentId
+    }]);
+
+    const hashes = await fixture.db.prepare(`
+      SELECT COUNT(*) AS count
+        FROM subscription_credential_lookup_hashes h
+        JOIN subscription_credentials c ON c.id = h.credential_id
+       WHERE c.subscription_id = ?
+    `).bind(fixture.subscriptionId).first<{ count: number }>();
+    expect(hashes?.count).toBe(1);
+
+    const job = await fixture.db.prepare(
+      "SELECT lock_token AS lockToken, locked_until AS lockedUntil FROM commerce_provisioning_jobs WHERE id = ?"
+    ).bind(fixture.jobId).first<{ lockToken: string; lockedUntil: number }>();
+    expect(job?.lockToken).toBe(fixture.lockToken);
+    expect(job?.lockedUntil).toBeGreaterThan(Date.now());
   });
 
   it("rejects a stale lease owner after a job is reclaimed", async () => {
