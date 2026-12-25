@@ -9,6 +9,12 @@ import {
   completeCommerceProvisioningJob,
   retryCommerceProvisioningJob
 } from "../src/services/commerce-provisioning-job-runner";
+import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
+import { issueVlessCredential } from "../src/services/active-credential-issuance";
+import { resolveActiveCredentialForCustomerSubscription } from "../src/services/active-credential-resolver";
+import { createCredentialDecryptor, type CredentialCryptoKey } from "../src/services/credential-crypto";
+import { parseCommerceCredentialIntentKeyring, encryptCommerceCredentialIntent, decryptCommerceCredentialIntent } from "../src/services/commerce-credential-intent-crypto";
+import { persistCommerceCredentialIntent, markCommerceCredentialIntentIssued } from "../src/services/commerce-credential-intent-store";
 
 async function createPaidOrder(prefix: string) {
   const db = env.SERVICE_TEST_DB;
@@ -223,5 +229,256 @@ describe("commerce provisioning job runner", () => {
     })).resolves.toEqual({
       status: "dead_lettered", jobId, attemptCount: 1
     });
+  });
+});
+
+
+describe("commerce credential intent D1 store", () => {
+  const intentKeys = parseCommerceCredentialIntentKeyring(JSON.stringify([{
+    version: 3,
+    secretBase64Url: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    status: "active"
+  }]));
+  const credentialEncryptionKeys: CredentialCryptoKey[] = [{
+    version: 1,
+    secretBase64Url: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    status: "active"
+  }];
+  const lookupKeys = [{
+    version: 7,
+    secret: "viran-test-credential-lookup-secret-material-32-bytes",
+    status: "active" as const
+  }];
+
+  if (!intentKeys) throw new Error("test_intent_keyring_invalid");
+
+  async function prepareJob(prefix: string) {
+    const { db, eventId, userId } = await createPaidOrder(prefix);
+    const intakeNow = Date.now() + 100;
+    const intake = await intakeNextCommerceProvisioningEvent(db, {
+      now: intakeNow,
+      eventId
+    });
+    if (intake.status !== "accepted") throw new Error("test_intent_job_not_accepted");
+    const jobId = intake.jobIds[0];
+    const subscriptionId = intake.subscriptionIds[0];
+    const now = intakeNow + 1;
+    const accountId = prefix + "-account";
+    const workerId = prefix + "-worker";
+    const assignmentId = prefix + "-assignment";
+    const endpointMetadata = JSON.stringify({
+      schemaVersion: 1,
+      protocol: "vless",
+      transport: "ws",
+      publicBaseUrl: "https://intent-edge.example.test",
+      webSocketPath: "/ws",
+      endpointRevision: "intent-endpoint-rev-1"
+    });
+
+    await db.prepare(`
+      UPDATE subscriptions
+         SET status = 'active', starts_at = ?, expires_at = ?,
+             activated_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'pending_provision'
+    `).bind(now, now + 86_400_000, now, now, subscriptionId).run();
+
+    await db.batch([
+      db.prepare(`
+        INSERT INTO cloudflare_accounts (
+          id, label, cloudflare_account_id, status, api_token_ciphertext,
+          token_key_version, created_at, updated_at
+        ) VALUES (?, ?, ?, 'active', 'test-token-ciphertext', 1, ?, ?)
+      `).bind(accountId, prefix + "-account-label", prefix + "-cf-account", now, now),
+      db.prepare(`
+        INSERT INTO workers (
+          id, account_id, worker_name, service_url, status,
+          protocol_capabilities_json, vless_endpoint_metadata_json,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'https://intent-edge.example.test', 'active',
+                  '{"protocols":["vless"]}', ?, ?, ?)
+      `).bind(workerId, accountId, prefix + "-worker-name", endpointMetadata, now, now),
+      db.prepare(`
+        INSERT INTO worker_assignments (
+          id, subscription_id, worker_id, account_id, generation, status,
+          operation_type, idempotency_key, created_at, activated_at
+        ) VALUES (?, ?, ?, ?, 1, 'active', 'normal', ?, ?, ?)
+      `).bind(assignmentId, subscriptionId, workerId, accountId,
+        prefix + "-assignment-key", now, now)
+    ]);
+
+    const claimed = await claimNextCommerceProvisioningJob(db, {
+      now: now + 1,
+      leaseMs: 30_000,
+      jobId
+    });
+    if (claimed.status !== "claimed") throw new Error("test_intent_job_not_claimed");
+
+    return {
+      db, jobId, subscriptionId, userId, workerId, assignmentId,
+      endpointMetadata, now: now + 2, lockToken: claimed.job.lockToken
+    };
+  }
+
+  it("persists one encrypted winner for concurrent builders and completes issue replay", async () => {
+    const fixture = await prepareJob("intent-race-" + randomUUID());
+    const builtA = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Intent Replay"
+    });
+    const builtB = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Intent Replay"
+    });
+    const identityA = {
+      intentId: fixture.jobId + "-intent-a",
+      jobId: fixture.jobId,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      endpointRevision: builtA.endpointRevision
+    };
+    const identityB = { ...identityA, intentId: fixture.jobId + "-intent-b" };
+    const [encryptedA, encryptedB] = await Promise.all([
+      encryptCommerceCredentialIntent(identityA, {
+        credentialUserId: builtA.credentialUserId,
+        configText: builtA.configText
+      }, intentKeys),
+      encryptCommerceCredentialIntent(identityB, {
+        credentialUserId: builtB.credentialUserId,
+        configText: builtB.configText
+      }, intentKeys)
+    ]);
+    const [left, right] = await Promise.all([
+      persistCommerceCredentialIntent(fixture.db, {
+        identity: identityA, encrypted: encryptedA,
+        lockToken: fixture.lockToken, now: fixture.now
+      }),
+      persistCommerceCredentialIntent(fixture.db, {
+        identity: identityB, encrypted: encryptedB,
+        lockToken: fixture.lockToken, now: fixture.now
+      })
+    ]);
+
+    expect(["stored", "existing"]).toContain(left.status);
+    expect(["stored", "existing"]).toContain(right.status);
+    if (!("intent" in left) || !("intent" in right)) {
+      throw new Error("test_intent_persist_failed");
+    }
+    expect(left.intent.intentId).toBe(right.intent.intentId);
+    expect(left.intent.ciphertext).toBe(right.intent.ciphertext);
+
+    const winnerIdentity = {
+      intentId: left.intent.intentId,
+      jobId: left.intent.jobId,
+      subscriptionId: left.intent.subscriptionId,
+      assignmentId: left.intent.assignmentId,
+      workerId: left.intent.workerId,
+      endpointRevision: left.intent.endpointRevision
+    };
+    const payload = await decryptCommerceCredentialIntent(winnerIdentity, {
+      ciphertext: left.intent.ciphertext,
+      keyVersion: left.intent.keyVersion
+    }, intentKeys);
+    expect(payload).not.toBeNull();
+    if (!payload) throw new Error("test_intent_decrypt_failed");
+
+    const persisted = await fixture.db.prepare(`
+      SELECT payload_ciphertext AS ciphertext
+        FROM commerce_credential_issuance_intents WHERE job_id = ?
+    `).bind(fixture.jobId).first<{ ciphertext: string }>();
+    expect(persisted?.ciphertext).toBe(left.intent.ciphertext);
+    expect(persisted?.ciphertext).not.toContain(payload.configText);
+    expect(persisted?.ciphertext).not.toContain(payload.credentialUserId);
+
+    const issued = await issueVlessCredential({
+      DB: fixture.db,
+      lookupKeys,
+      encryptionKeys: credentialEncryptionKeys
+    }, {
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      vlessUserId: payload.credentialUserId,
+      configText: payload.configText,
+      idempotencyKey: "commerce-job-issuance-" + fixture.jobId,
+      requestedAt: fixture.now + 1
+    });
+    expect(issued.status).toBe("issued");
+    if (issued.status !== "issued") throw new Error("test_intent_credential_not_issued");
+
+    const resolved = await resolveActiveCredentialForCustomerSubscription({
+      DB: fixture.db,
+      lookupKeys,
+      decryptCredential: createCredentialDecryptor(credentialEncryptionKeys)
+    }, {
+      subscriptionId: fixture.subscriptionId,
+      customerUserId: fixture.userId,
+      now: fixture.now + 2
+    });
+    expect(resolved).toMatchObject({
+      status: "active",
+      credentialId: issued.credentialId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      configText: payload.configText
+    });
+
+    const marked = await markCommerceCredentialIntentIssued(fixture.db, {
+      jobId: fixture.jobId,
+      intentId: left.intent.intentId,
+      lockToken: fixture.lockToken,
+      credentialId: issued.credentialId,
+      now: fixture.now + 3
+    });
+    expect(marked).toMatchObject({
+      status: "issued",
+      intent: {
+        status: "issued",
+        credentialId: issued.credentialId,
+        assignmentId: fixture.assignmentId,
+        workerId: fixture.workerId
+      }
+    });
+  });
+
+  it("rejects a stale lease owner after a job is reclaimed", async () => {
+    const fixture = await prepareJob("intent-stale-" + randomUUID());
+    const firstLock = fixture.lockToken;
+    const firstLease = await fixture.db.prepare(
+      "SELECT locked_until AS lockedUntil FROM commerce_provisioning_jobs WHERE id = ?"
+    ).bind(fixture.jobId).first<{ lockedUntil: number }>();
+    if (!firstLease) throw new Error("test_intent_lease_missing");
+
+    const reclaimed = await claimNextCommerceProvisioningJob(fixture.db, {
+      now: firstLease.lockedUntil,
+      leaseMs: 30_000,
+      jobId: fixture.jobId
+    });
+    if (reclaimed.status !== "claimed") throw new Error("test_intent_job_not_reclaimed");
+
+    const built = buildVlessCredentialConfig({
+      serviceUrl: "https://intent-edge.example.test",
+      endpointMetadataJson: fixture.endpointMetadata,
+      displayName: "Stale Runner"
+    });
+    const identity = {
+      intentId: fixture.jobId + "-stale-intent",
+      jobId: fixture.jobId,
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId,
+      endpointRevision: built.endpointRevision
+    };
+    const encrypted = await encryptCommerceCredentialIntent(identity, {
+      credentialUserId: built.credentialUserId,
+      configText: built.configText
+    }, intentKeys);
+    const result = await persistCommerceCredentialIntent(fixture.db, {
+      identity, encrypted, lockToken: firstLock,
+      now: firstLease.lockedUntil + 1
+    });
+    expect(result).toEqual({ status: "lease_lost" });
   });
 });

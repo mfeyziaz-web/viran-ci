@@ -87,6 +87,27 @@ describe("VIRAN versioned production baseline migration", () => {
     expect(names.has("trg_subscription_credential_lookup_insert_guard")).toBe(true);
   });
 
+  it("installs encrypted commerce credential intents with immutable identity and fenced issue state", async () => {
+    const table = await env.PRODUCTION_MIGRATION_DB.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?"
+    ).bind("commerce_credential_issuance_intents").first<{ sql: string }>();
+    expect(table?.sql).toContain("payload_ciphertext");
+    expect(table?.sql).toContain("key_version");
+    expect(table?.sql).toContain("UNIQUE");
+    expect(table?.sql).not.toContain("config_text");
+    expect(table?.sql).not.toContain("credential_user_id");
+
+    const triggers = await env.PRODUCTION_MIGRATION_DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+    ).all<{ name: string }>();
+    const names = new Set(triggers.results.map(row => row.name));
+    expect(names.has("trg_commerce_credential_intent_insert_identity_guard")).toBe(true);
+    expect(names.has("trg_commerce_credential_intent_issue_guard")).toBe(true);
+    expect(names.has("trg_commerce_credential_intent_transition_guard")).toBe(true);
+    expect(names.has("trg_commerce_credential_intent_identity_immutable")).toBe(true);
+    expect(names.has("trg_commerce_credential_intent_no_delete")).toBe(true);
+  });
+
   it("persists Data Plane stream identity on usage batches", async () => {
     const result = await env.PRODUCTION_MIGRATION_DB.prepare(
       "PRAGMA table_info(usage_batches)"
