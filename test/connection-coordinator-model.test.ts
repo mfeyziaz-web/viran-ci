@@ -183,7 +183,7 @@ describe("pure Connection Coordinator model", () => {
       fencingToken: 1,
       closeEvidenceId: "relay-close-evidence-0001",
       closedAtMs: NOW + 2_000
-    })).toMatchObject({ ok: false, code: "pending_connection_has_no_relay_close" });
+    })).toMatchObject({ ok: false, code: "connection_not_closing" });
 
     const active = activate(pending);
     expect(confirmConnectionClose(active, {
