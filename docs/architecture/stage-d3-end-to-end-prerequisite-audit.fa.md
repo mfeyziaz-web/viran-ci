@@ -19,15 +19,17 @@
 
 **نتیجه:** تا تصویب policy versioned و منبع معتبر ورودی آن، ساخت `AdmissionSagaRequest` در runtime باید fail-closed بماند. هیچ مقدار پیش‌فرضی اضافه نشود.
 
-### 2. Quota Ledger provisioning به منبع اشتراک متصل نشده است
+### 2. Quota Ledger provisioning وجود دارد، اما هنوز به مسیر Admission متصل نشده است
 
-- `QuotaLedgerDO.createLedger(subscriptionId, limitBytes, expiresAtMs)` وجود دارد و فقط Ledger محلی DO را ایجاد می‌کند.
-- این متد در صورت وجود Ledger، خطای `quota_ledger_already_initialized` می‌دهد؛ خودش وضعیت D1، نسخهٔ اشتراک یا سازگاری snapshot قبلی را reconcile نمی‌کند.
-- `createInternalRelayRuntime` فقط namespace و stub متناظر با Subscription ID را resolve می‌کند؛ Ledger را initialize نمی‌کند.
-- `src/index.ts` در حال حاضر binding مربوط به `QUOTA_LEDGER` را می‌شناسد، اما binding مربوط به `CONNECTION_COORDINATOR` و route داخلی VLESS را در composition اصلی ثبت نکرده است.
-- Scheduler موجود برای dispatch کردن Quota Outbox است؛ وجود آن به‌تنهایی اثبات provisioning اولیهٔ Ledger از D1 نیست.
+- سرویس `src/services/quota-ledger-provisioning.ts` از D1، اشتراک فعال را می‌خواند و `quota_bytes` و `expires_at` را به‌عنوان snapshot تجاری معتبر استفاده می‌کند.
+- این سرویس Registry را با کلید قطعی `subscription:<id>` claim می‌کند، همان Durable Object را resolve می‌کند، در صورت نبود Ledger آن را ایجاد می‌کند و سپس وضعیت را دوباره می‌خواند.
+- در retry یا crash بین ایجاد DO و فعال‌سازی Registry، سرویس همان DO را دوباره می‌خواند و snapshot را بررسی می‌کند؛ اختلاف identity یا quota/expiry باعث quarantine می‌شود.
+- تست‌های `test/quota-ledger-provisioning.test.ts` ایجاد، retry idempotent، بازیابی پس از crash، mismatch هویت و رد اشتراک غیرفعال را پوشش می‌دهند.
+- بنابراین ادعای «نبود provisioning/reconciliation» دقیق نبود و اصلاح شد: **منطق provisioning و تست‌های آن موجود است.**
+- شکاف فعلی این است که `createInternalRelayRuntime` فقط namespace و stub را resolve می‌کند و `provisionQuotaLedger` هنوز در مسیر Admission/Relay فراخوانی نشده است. در `src/index.ts` نیز route داخلی VLESS و binding مربوط به `CONNECTION_COORDINATOR` ثبت نشده‌اند؛ binding مربوط به `QUOTA_LEDGER` برای scheduler وجود دارد.
+- `QuotaLedgerDO.createLedger` به‌تنهایی idempotent نیست؛ ایمنی retry فعلی از orchestration سرویس provisioning و readback آن حاصل می‌شود. فراخوانی مستقیم این متد بدون آن orchestration نباید در مسیر runtime جدید استفاده شود.
 
-**نتیجه:** قبل از Admission باید یک provisioning/reconciliation contract مستقل وجود داشته باشد که snapshot معتبر Subscription را از D1 بخواند، ایجاد تکراری را با همان هویت و مقادیر به‌صورت امن reconcile کند، اختلاف snapshot را fail-closed گزارش دهد و هیچ Ledger خالی یا آزمایشی نسازد.
+**نتیجه:** provisioning تازه‌ای از صفر لازم نیست. گام بعد، اتصال سرویس موجود به orchestrator با D1 snapshot معتبر و بررسی دوبارهٔ Registry/DO در مرز Admission است؛ سپس تست‌های race، قطع پاسخ و اختلاف snapshot باید همان مسیر composition را پوشش دهند.
 
 ### 3. هویت و شناسه‌های Admission هنوز تولید و پایدار نشده‌اند
 
