@@ -31,8 +31,8 @@ const identity: AuthenticatedVlessIdentity = {
 };
 
 const authenticate: VlessRequestAuthenticator = async input => {
-  const hostLength = input[19];
-  const hostStart = 20;
+  const hostLength = input[22];
+  const hostStart = 23;
   return {
     status: "ready",
     identity,
@@ -108,7 +108,7 @@ describe("bounded internal VLESS request pipeline", () => {
       status: "buffering"
     });
     expect(await aggregate.pushBinaryMessage(new Uint8Array([4, 5, 6, 7, 8]), NOW)).toEqual({
-      status: "rejected", code: "message_too_large"
+      status: "rejected", code: "request_buffer_too_large"
     });
 
     const count = createBoundedVlessRequestPipeline(authenticate, {
