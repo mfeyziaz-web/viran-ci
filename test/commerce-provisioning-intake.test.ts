@@ -183,6 +183,69 @@ describe("commerce provisioning job runner", () => {
     })).resolves.toEqual({ status: "lease_lost", jobId });
   });
 
+  it("allows completion checks only while the lease is strictly live", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-complete-lease-");
+    const claimed = await claimNextCommerceProvisioningJob(db, {
+      now: intakeNow + 1, leaseMs: 100, jobId
+    });
+    expect(claimed.status).toBe("claimed");
+    if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
+
+    await expect(completeCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil - 1
+    })).resolves.toEqual({ status: "not_ready", jobId });
+
+    await expect(completeCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil
+    })).resolves.toEqual({ status: "lease_lost", jobId });
+
+    await expect(completeCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil + 1
+    })).resolves.toEqual({ status: "lease_lost", jobId });
+  });
+
+  it("rejects retry at exact lease expiry and after expiry before reclaim", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-retry-expiry-");
+    const claimed = await claimNextCommerceProvisioningJob(db, {
+      now: intakeNow + 1, leaseMs: 100, jobId
+    });
+    expect(claimed.status).toBe("claimed");
+    if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
+
+    await expect(retryCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil,
+      errorCode: "expired_exact"
+    })).resolves.toEqual({ status: "lease_lost", jobId });
+
+    await expect(retryCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil + 1,
+      errorCode: "expired_after"
+    })).resolves.toEqual({ status: "lease_lost", jobId });
+  });
+
+  it("allows only one concurrent retry settlement for a live lease", async () => {
+    const { db, jobId, intakeNow } = await queueOneJob("commerce-job-settle-race-");
+    const claimed = await claimNextCommerceProvisioningJob(db, {
+      now: intakeNow + 1, leaseMs: 10_000, jobId
+    });
+    expect(claimed.status).toBe("claimed");
+    if (claimed.status !== "claimed") throw new Error("test_job_not_claimed");
+
+    const settledAt = claimed.job.lockedUntil - 1;
+    const results = await Promise.all([
+      retryCommerceProvisioningJob(db, {
+        jobId, lockToken: claimed.job.lockToken, now: settledAt,
+        errorCode: "runner_race"
+      }),
+      retryCommerceProvisioningJob(db, {
+        jobId, lockToken: claimed.job.lockToken, now: settledAt,
+        errorCode: "runner_race"
+      })
+    ]);
+    expect(results.filter(result => result.status === "retry_scheduled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "lease_lost")).toHaveLength(1);
+  });
+
   it("schedules exponential retry and makes the job claimable at its due time", async () => {
     const { db, jobId, intakeNow } = await queueOneJob("commerce-job-retry-");
     const claimed = await claimNextCommerceProvisioningJob(db, { now: intakeNow + 1, jobId });
