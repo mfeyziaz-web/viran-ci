@@ -221,6 +221,18 @@ describe("commerce provisioning job runner", () => {
       jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil + 1,
       errorCode: "expired_after"
     })).resolves.toEqual({ status: "lease_lost", jobId });
+
+    const reclaimed = await claimNextCommerceProvisioningJob(db, {
+      now: claimed.job.lockedUntil + 1, leaseMs: 100, jobId
+    });
+    expect(reclaimed.status).toBe("claimed");
+    if (reclaimed.status !== "claimed") throw new Error("test_job_not_reclaimed");
+    expect(reclaimed.job.lockToken).not.toBe(claimed.job.lockToken);
+
+    await expect(retryCommerceProvisioningJob(db, {
+      jobId, lockToken: claimed.job.lockToken, now: claimed.job.lockedUntil + 2,
+      errorCode: "stale_owner"
+    })).resolves.toEqual({ status: "lease_lost", jobId });
   });
 
   it("allows only one concurrent retry settlement for a live lease", async () => {
