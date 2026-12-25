@@ -228,6 +228,7 @@ function validAllocations(versions: TrafficAllocation[]): boolean {
   return Array.isArray(versions) &&
     versions.length > 0 &&
     versions.every(item =>
+      typeof item === "object" &&
       item !== null &&
       validId(item.versionId) &&
       typeof item.percentage === "number" &&
@@ -303,7 +304,14 @@ export class StrictEndpointEvidenceEvaluator implements EndpointEvidenceEvaluato
     }
 
     if (expected.expectedArtifactDigest !== undefined) {
-      const version = controlPlane.versions?.find(item => item.versionId === activeVersion.versionId);
+      const versionSnapshots = Array.isArray(controlPlane.versions)
+        ? controlPlane.versions
+        : [];
+      const version = versionSnapshots.find(item =>
+        typeof item === "object" &&
+        item !== null &&
+        item.versionId === activeVersion.versionId
+      );
       const normalizeDigest = (value: string) => value.toLowerCase().replace(/^sha256:/, "");
       if (!version || typeof version.metadataArtifactDigest !== "string" ||
           !DIGEST_PATTERN.test(version.metadataArtifactDigest) ||
