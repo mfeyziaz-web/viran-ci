@@ -465,7 +465,7 @@ async function issueVlessCredentialInternal(
            AND j.locked_until > ${SQLITE_NOW_MS}
       )
     ` : "";
-    const rotationBindings: unknown[] = [
+    const rotationBindings: Array<string | number | null> = [
       rotatedFromCredentialId, input.subscriptionId, input.assignmentId
     ];
     if (lease) rotationBindings.push(lease.jobId, input.subscriptionId, lease.lockToken);
@@ -480,7 +480,7 @@ async function issueVlessCredentialInternal(
     `).bind(...rotationBindings));
   }
 
-  const insertBindings: unknown[] = [
+  const insertBindings: Array<string | number | null> = [
     credentialId,
     input.subscriptionId,
     encrypted.ciphertext,
@@ -493,9 +493,9 @@ async function issueVlessCredentialInternal(
     fingerprint,
     activeLookupKey.version,
     rotatedFromCredentialId,
-    input.subscriptionId,
     input.assignmentId,
     input.workerId,
+    input.subscriptionId,
     input.requestedAt,
     input.requestedAt
   ];
@@ -531,7 +531,7 @@ async function issueVlessCredentialInternal(
      ${leaseGuardSql}
   `.replace("AND s.id = ?\n          AND s.status", "AND s.id = ?\n          AND s.status")).bind(...insertBindings));
 
-  const lookupBindings: unknown[] = [
+  const lookupBindings: Array<string | number | null> = [
     credentialId, activeLookupKey.version, lookupHash, input.requestedAt,
     credentialId, input.subscriptionId, input.idempotencyKey
   ];
