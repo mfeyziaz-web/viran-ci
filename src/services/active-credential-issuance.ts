@@ -585,7 +585,9 @@ async function issueVlessCredentialInternal(
       if (!constantTimeHexEqual(
         concurrentFingerprint,
         concurrent.issuance_request_fingerprint
-      )) {
+      ) || concurrent.subscription_id !== input.subscriptionId ||
+          concurrent.assignment_id !== input.assignmentId ||
+          concurrent.worker_id !== input.workerId) {
         return { status: "rejected", code: "idempotency_conflict" };
       }
       if (!concurrent.assignment_id ||
@@ -610,6 +612,8 @@ async function issueVlessCredentialInternal(
       issued.subscription_id !== input.subscriptionId ||
       issued.assignment_id !== input.assignmentId ||
       issued.worker_id !== input.workerId ||
+      issued.issuance_request_fingerprint !== fingerprint ||
+      issued.issuance_fingerprint_key_version !== activeLookupKey.version ||
       !issued.assignment_id ||
       !await isStillActive(env.DB, credentialId, input.assignmentId, input.requestedAt)) {
     if (lease && !await hasLiveIssuanceLease(env.DB, input.subscriptionId, lease)) {
