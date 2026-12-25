@@ -604,12 +604,15 @@ describe("commerce credential intent D1 store", () => {
       AFTER INSERT ON subscription_credentials
       BEGIN
         UPDATE commerce_provisioning_jobs
-           SET locked_until = 0
+           SET locked_until = 0,
+               lock_token = 'test-reclaimed-during-issuance',
+               claimed_at = locked_until + 1,
+               attempt_count = attempt_count + 1
          WHERE subscription_id = NEW.subscription_id;
       END
     `).run();
 
-    let result;
+    let result: Awaited<ReturnType<typeof issueVlessCredentialForCommerceJob>> | undefined;
     try {
       result = await issueVlessCredentialForCommerceJob({
         DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
