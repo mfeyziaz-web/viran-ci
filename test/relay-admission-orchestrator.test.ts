@@ -58,6 +58,7 @@ function request(overrides: Partial<AdmissionSagaRequest> = {}): AdmissionSagaRe
 class MemoryCoordinator implements ConnectionAdmissionCoordinator {
   state: ConnectionCoordinatorState;
   readbackOverride: ((record: ConnectionRecord | null) => ConnectionRecord | null) | null = null;
+  private readbackCalls = 0;
 
   constructor(workerId: string) {
     this.state = createConnectionCoordinator(workerId);
@@ -90,13 +91,17 @@ class MemoryCoordinator implements ConnectionAdmissionCoordinator {
   async getConnection(connectionId: string): Promise<ConnectionRecord | null> {
     const record = this.state.connections[connectionId];
     const copy = record ? { ...record } : null;
-    return this.readbackOverride ? this.readbackOverride(copy) : copy;
+    this.readbackCalls += 1;
+    return this.readbackOverride && this.readbackCalls >= 2
+      ? this.readbackOverride(copy)
+      : copy;
   }
 }
 
 class MemoryQuotaLedger implements ConnectionAdmissionQuotaLedger {
   state: QuotaLedgerState;
   readbackOverride: ((state: QuotaLedgerState | null) => QuotaLedgerState | null) | null = null;
+  private readbackCalls = 0;
 
   constructor(subscriptionId: string, limitBytes = 10_000) {
     this.state = createQuotaLedger(subscriptionId, limitBytes, NOW + 3_600_000);
@@ -110,7 +115,10 @@ class MemoryQuotaLedger implements ConnectionAdmissionQuotaLedger {
 
   async getState(): Promise<QuotaLedgerState | null> {
     const copy = structuredClone(this.state);
-    return this.readbackOverride ? this.readbackOverride(copy) : copy;
+    this.readbackCalls += 1;
+    return this.readbackOverride && this.readbackCalls >= 2
+      ? this.readbackOverride(copy)
+      : copy;
   }
 
   async closeSession(sessionId: string): Promise<QuotaResult<QuotaSession>> {
