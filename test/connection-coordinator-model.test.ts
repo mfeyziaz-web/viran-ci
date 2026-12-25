@@ -183,12 +183,30 @@ describe("pure Connection Coordinator model", () => {
       fencingToken: 1,
       closeEvidenceId: "relay-close-evidence-0001",
       closedAtMs: NOW + 2_000
-    })).toMatchObject({ ok: false, code: "pending_connection_has_no_relay_close" });
+    })).toMatchObject({ ok: false, code: "connection_not_closing" });
 
-    const state = activate(pending);
-    const closed = confirmConnectionClose(state, {
+    const active = activate(pending);
+    expect(confirmConnectionClose(active, {
+      commandId: "close-confirm-active",
+      payloadHash: "close-confirm-active-hash",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      closeEvidenceId: "relay-close-active-evidence",
+      closedAtMs: NOW + 2_500
+    })).toMatchObject({ ok: false, code: "connection_not_closing" });
+
+    const closing = beginConnectionClose(active, {
       commandId: "close-confirm-command",
       payloadHash: "close-confirm-hash",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      nowMs: NOW + 2_750
+    });
+    expect(closing).toMatchObject({ ok: true, value: { state: "closing" } });
+    if (!closing.ok) return;
+    const closed = confirmConnectionClose(closing.state, {
+      commandId: "close-confirm-final",
+      payloadHash: "close-confirm-final-hash",
       connectionId: IDENTITY.connectionId,
       fencingToken: 1,
       closeEvidenceId: "relay-close-evidence-0001",
@@ -214,7 +232,24 @@ describe("pure Connection Coordinator model", () => {
     if (!revoked.ok) return;
     expect(occupiedConnectionCount(revoked.state)).toBe(1);
 
-    const closed = confirmConnectionClose(revoked.state, {
+    expect(confirmConnectionClose(revoked.state, {
+      commandId: "close-revoked-direct-command",
+      payloadHash: "close-revoked-direct-hash",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      closeEvidenceId: "relay-close-after-revoke-direct",
+      closedAtMs: NOW + 3_500
+    })).toMatchObject({ ok: false, code: "connection_not_closing" });
+    const closing = beginConnectionClose(revoked.state, {
+      commandId: "begin-close-revoked-command",
+      payloadHash: "begin-close-revoked-hash",
+      connectionId: IDENTITY.connectionId,
+      fencingToken: 1,
+      nowMs: NOW + 3_750
+    });
+    expect(closing).toMatchObject({ ok: true, value: { state: "closing" } });
+    if (!closing.ok) return;
+    const closed = confirmConnectionClose(closing.state, {
       commandId: "close-revoked-command",
       payloadHash: "close-revoked-hash",
       connectionId: IDENTITY.connectionId,

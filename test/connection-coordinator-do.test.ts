@@ -100,6 +100,22 @@ describe("SQLite-backed Connection Coordinator Durable Object", () => {
     expect(revoked).toMatchObject({ ok: true, value: { state: "revoked" } });
     expect(await stub.getStatus()).toMatchObject({ occupiedConnections: 1 });
 
+    expect(await stub.confirmClose({
+      connectionId: "connection-revoke-0001",
+      commandId: "close-revoke-direct-0001",
+      payloadHash: "close-revoke-direct-hash",
+      fencingToken: 1,
+      closeEvidenceId: "relay-close-evidence-direct-0001",
+      closedAtMs: 1_900_000_001_500
+    })).toMatchObject({ ok: false, code: "connection_not_closing" });
+    const closing = await stub.beginClose({
+      connectionId: "connection-revoke-0001",
+      commandId: "begin-close-revoke-0001",
+      payloadHash: "begin-close-revoke-hash",
+      fencingToken: 1,
+      nowMs: 1_900_000_001_750
+    });
+    expect(closing).toMatchObject({ ok: true, value: { state: "closing" } });
     const closed = await stub.confirmClose({
       connectionId: "connection-revoke-0001",
       commandId: "close-revoke-0001",
