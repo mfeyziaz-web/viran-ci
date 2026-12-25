@@ -168,7 +168,7 @@ export async function decryptCommerceCredentialIntent(
   encrypted: EncryptedCommerceCredentialIntent,
   keys: readonly CommerceCredentialIntentKey[]
 ): Promise<CommerceCredentialIntentPayload | null> {
-  if (!validIdentity(identity) || !Number.isSafeInteger(encrypted.keyVersion) ||
+  if (!encrypted || typeof encrypted.ciphertext !== "string" ||\n      !validIdentity(identity) || !Number.isSafeInteger(encrypted.keyVersion) ||
       encrypted.keyVersion <= 0 || keys.length === 0 || keys.length > MAX_KEYRING_ENTRIES ||
       keys.filter(key => key.status === "active").length !== 1) return null;
   const keyEntry = keys.find(key => key.version === encrypted.keyVersion);
