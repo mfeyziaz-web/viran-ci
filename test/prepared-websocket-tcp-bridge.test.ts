@@ -228,3 +228,105 @@ describe("createPreparedWebSocketTcpBridge", () => {
     expect(ws.sent).toHaveLength(0);
   });
 });
+
+
+  it("reports a peer close before start without claiming Relay handoff", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+
+    ws.close(1000, "peer_closed");
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("websocket_closed_before_start");
+    expect(result.started).toBe(false);
+    expect(result.grantId).toBeNull();
+    expect(tcp.writes).toHaveLength(0);
+    expect(ws.sent).toHaveLength(0);
+  });
+
+  it("rejects payload arriving after the grant expires", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    const shortGrant = { ...grant(), expiresAtMs: Date.now() + 15 };
+
+    expect(bridge.start(shortGrant).started).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    ws.message(new Uint8Array([1, 2, 3]).buffer);
+
+    const result = await bridge.done;
+    expect(result.reason).toBe("grant_expired");
+    expect(result.totalBytes).toBe(0);
+    expect(tcp.writes).toHaveLength(0);
+  });
+
+  it("reserves only the remaining upload prefix when a chunk exceeds quota", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant(2));
+
+    ws.message(new Uint8Array([1, 2, 3, 4]).buffer);
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("quota_exhausted");
+    expect(result.bytesUp).toBe(2);
+    expect(result.bytesDown).toBe(0);
+    expect(result.totalBytes).toBe(2);
+    expect(tcp.writes.map(chunk => Array.from(chunk))).toEqual([[1, 2]]);
+  });
+
+  it("never overspends when upload and download pumps race for the final bytes", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant(5));
+
+    ws.message(new Uint8Array([1, 2, 3, 4]).buffer);
+    tcp.enqueue([5, 6, 7, 8]);
+
+    const result = await bridge.done;
+    const forwardedUp = tcp.writes.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+    const forwardedDown = ws.sent.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+
+    expect(result.reason).toBe("quota_exhausted");
+    expect(forwardedUp + forwardedDown).toBe(5);
+    expect(result.bytesUp + result.bytesDown).toBe(5);
+    expect(result.totalBytes).toBe(5);
+    expect(forwardedUp + forwardedDown).toBeLessThanOrEqual(5);
+  });
+
+  it("marks a TCP write failure uncertain and does not refund reserved upload bytes", async () => {
+    const ws = new FakeWebSocket();
+    let readableController!: ReadableStreamDefaultController<Uint8Array>;
+    const socket: TcpRelaySocket = {
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          readableController = controller;
+        }
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write() {
+          throw new Error("tcp_write_failed");
+        }
+      }),
+      close() {
+        try {
+          readableController.close();
+        } catch {
+          // Already closed or cancelled.
+        }
+      }
+    };
+    const bridge = createPreparedWebSocketTcpBridge(ws, socket, identity);
+    bridge.start(grant(8));
+    ws.message(new Uint8Array([9, 8, 7]).buffer);
+
+    const result = await bridge.done;
+    expect(result.reason).toBe("transport_error");
+    expect(result.uncertain).toBe(true);
+    expect(result.bytesUp).toBe(3);
+    expect(result.totalBytes).toBe(3);
+  });
+});
