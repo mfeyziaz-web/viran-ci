@@ -227,8 +227,6 @@ describe("createPreparedWebSocketTcpBridge", () => {
     expect(result.totalBytes).toBe(3);
     expect(ws.sent).toHaveLength(0);
   });
-});
-
 
   it("reports a peer close before start without claiming Relay handoff", async () => {
     const ws = new FakeWebSocket();
