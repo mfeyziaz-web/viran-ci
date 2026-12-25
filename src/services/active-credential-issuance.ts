@@ -27,6 +27,11 @@ export interface IssueVlessCredentialInput {
   requestedAt: number;
 }
 
+export interface CommerceJobCredentialIssuanceInput extends IssueVlessCredentialInput {
+  jobId: string;
+  lockToken: string;
+}
+
 export type CredentialIssuanceResult =
   | {
       status: "issued" | "already_issued" | "already_active";
@@ -48,7 +53,8 @@ export type CredentialIssuanceResult =
         | "active_credential_conflict"
         | "idempotency_conflict"
         | "idempotency_replay_inactive"
-        | "issuance_conflict";
+        | "issuance_conflict"
+        | "job_lease_lost";
     };
 
 interface AssignmentRow {
@@ -72,6 +78,36 @@ interface ExistingCredentialRow {
 }
 
 interface IdempotencyRow extends ExistingCredentialRow {}
+
+interface CommerceIssuanceLease {
+  jobId: string;
+  lockToken: string;
+}
+
+const SQLITE_NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
+function validCommerceIssuanceLease(lease: CommerceIssuanceLease): boolean {
+  return typeof lease.jobId === "string" && lease.jobId.length > 0 &&
+    lease.jobId.length <= 128 &&
+    typeof lease.lockToken === "string" && lease.lockToken.length > 0 &&
+    lease.lockToken.length <= 128;
+}
+
+async function ownsCommerceIssuanceLease(
+  db: D1Database,
+  lease: CommerceIssuanceLease,
+  subscriptionId: string
+): Promise<boolean> {
+  const row = await db.prepare(`
+    SELECT 1 AS owned
+      FROM commerce_provisioning_jobs
+     WHERE id = ? AND subscription_id = ?
+       AND status = 'processing' AND lock_token = ?
+       AND locked_until > ${SQLITE_NOW_MS}
+     LIMIT 1
+  `).bind(lease.jobId, subscriptionId, lease.lockToken).first<{ owned: number }>();
+  return row !== null;
+}
 
 function normalizeUuid(value: string): string | null {
   const compact = /^[a-fA-F0-9]{32}$/.test(value);
@@ -244,11 +280,17 @@ function successResult(
  * rotates the previous active credential atomically with the new insert.
  * Plaintext config is encrypted before any database write and never returned.
  */
-export async function issueVlessCredential(
+async function issueVlessCredentialInternal(
   env: CredentialIssuanceEnv,
-  input: IssueVlessCredentialInput
+  input: IssueVlessCredentialInput,
+  lease: CommerceIssuanceLease | null
 ): Promise<CredentialIssuanceResult> {
-  if (!validateInput(input)) return { status: "rejected", code: "invalid_input" };
+  if (!validateInput(input) || (lease !== null && !validCommerceIssuanceLease(lease))) {
+    return { status: "rejected", code: "invalid_input" };
+  }
+  if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+    return { status: "rejected", code: "job_lease_lost" };
+  }
   if (!validLookupKeys(env.lookupKeys)) {
     return { status: "rejected", code: "lookup_key_unavailable" };
   }
@@ -288,6 +330,9 @@ export async function issueVlessCredential(
           input.requestedAt
         )) {
       return { status: "rejected", code: "idempotency_replay_inactive" };
+    }
+    if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+      return { status: "rejected", code: "job_lease_lost" };
     }
     return successResult("already_issued", priorByIdempotency, input);
   }
@@ -355,6 +400,9 @@ export async function issueVlessCredential(
       }
       const existingFingerprint = await computeIssuanceFingerprint(input, previousFingerprintKey);
       if (constantTimeHexEqual(existingFingerprint, existing.issuance_request_fingerprint)) {
+        if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+          return { status: "rejected", code: "job_lease_lost" };
+        }
         return successResult("already_active", existing, input);
       }
       return { status: "rejected", code: "active_credential_conflict" };
@@ -399,7 +447,28 @@ export async function issueVlessCredential(
   );
 
   const statements: D1PreparedStatement[] = [];
+  const leaseGuardSql = lease ? `
+    AND EXISTS (
+      SELECT 1 FROM commerce_provisioning_jobs j
+       WHERE j.id = ? AND j.subscription_id = ?
+         AND j.status = 'processing' AND j.lock_token = ?
+         AND j.locked_until > ${SQLITE_NOW_MS}
+    )
+  ` : "";
+
   if (rotatedFromCredentialId) {
+    const rotationLeaseGuard = lease ? `
+      AND EXISTS (
+        SELECT 1 FROM commerce_provisioning_jobs j
+         WHERE j.id = ? AND j.subscription_id = ?
+           AND j.status = 'processing' AND j.lock_token = ?
+           AND j.locked_until > ${SQLITE_NOW_MS}
+      )
+    ` : "";
+    const rotationBindings: unknown[] = [
+      rotatedFromCredentialId, input.subscriptionId, input.assignmentId
+    ];
+    if (lease) rotationBindings.push(lease.jobId, input.subscriptionId, lease.lockToken);
     statements.push(env.DB.prepare(`
       UPDATE subscription_credentials
          SET status = 'rotated'
@@ -407,22 +476,11 @@ export async function issueVlessCredential(
          AND subscription_id = ?
          AND status = 'active'
          AND assignment_id IS NOT ?
-    `).bind(
-      rotatedFromCredentialId,
-      input.subscriptionId,
-      input.assignmentId
-    ));
+         ${rotationLeaseGuard}
+    `).bind(...rotationBindings));
   }
 
-  statements.push(env.DB.prepare(`
-    INSERT INTO subscription_credentials (
-      id, subscription_id, credential_type, credential_ciphertext,
-      credential_key_version, credential_version, status, created_at,
-      assignment_id, worker_id, issuance_idempotency_key,
-      issuance_request_fingerprint, issuance_fingerprint_key_version,
-      rotated_from_credential_id
-    ) VALUES (?, ?, 'vless', ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
+  const insertBindings: unknown[] = [
     credentialId,
     input.subscriptionId,
     encrypted.ciphertext,
@@ -434,23 +492,82 @@ export async function issueVlessCredential(
     input.idempotencyKey,
     fingerprint,
     activeLookupKey.version,
-    rotatedFromCredentialId
-  ));
+    rotatedFromCredentialId,
+    input.subscriptionId,
+    input.assignmentId,
+    input.workerId,
+    input.requestedAt,
+    input.requestedAt
+  ];
+  if (lease) insertBindings.push(lease.jobId, input.subscriptionId, lease.lockToken);
+  statements.push(env.DB.prepare(`
+    INSERT INTO subscription_credentials (
+      id, subscription_id, credential_type, credential_ciphertext,
+      credential_key_version, credential_version, status, created_at,
+      assignment_id, worker_id, issuance_idempotency_key,
+      issuance_request_fingerprint, issuance_fingerprint_key_version,
+      rotated_from_credential_id
+    )
+    SELECT ?, ?, 'vless', ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?
+     WHERE EXISTS (
+       SELECT 1
+         FROM subscriptions s
+         JOIN users u ON u.id = s.customer_user_id
+         JOIN worker_assignments a
+           ON a.subscription_id = s.id
+          AND a.id = ?
+          AND a.worker_id = ?
+         JOIN workers w ON w.id = a.worker_id AND w.account_id = a.account_id
+         JOIN cloudflare_accounts ca ON ca.id = w.account_id
+        WHERE s.id = ?
+          AND s.status = 'active'
+          AND (s.starts_at IS NULL OR s.starts_at <= ?)
+          AND (s.expires_at IS NULL OR s.expires_at > ?)
+          AND u.status = 'active'
+          AND a.status = 'active'
+          AND w.status = 'active'
+          AND ca.status = 'active'
+     )
+     ${leaseGuardSql}
+  `.replace("AND s.id = ?\n          AND s.status", "AND s.id = ?\n          AND s.status")).bind(...insertBindings));
 
+  const lookupBindings: unknown[] = [
+    credentialId, activeLookupKey.version, lookupHash, input.requestedAt,
+    credentialId, input.subscriptionId, input.idempotencyKey
+  ];
+  if (lease) lookupBindings.push(lease.jobId, input.subscriptionId, lease.lockToken);
   statements.push(env.DB.prepare(`
     INSERT INTO subscription_credential_lookup_hashes (
       credential_id, key_version, lookup_hash, created_at
-    ) VALUES (?, ?, ?, ?)
-  `).bind(
-    credentialId,
-    activeLookupKey.version,
-    lookupHash,
-    input.requestedAt
-  ));
+    )
+    SELECT ?, ?, ?, ?
+     WHERE EXISTS (
+       SELECT 1 FROM subscription_credentials c
+        WHERE c.id = ? AND c.subscription_id = ?
+          AND c.issuance_idempotency_key = ? AND c.status = 'active'
+     )
+     ${leaseGuardSql}
+  `).bind(...lookupBindings));
+
+  if (lease) {
+    // D1 batch is transactional. This final constraint-backed assertion makes
+    // a lease that expires during the batch abort and roll back every write.
+    statements.push(env.DB.prepare(`
+      UPDATE commerce_provisioning_jobs
+         SET updated_at = CASE
+           WHEN status = 'processing' AND lock_token = ?
+            AND locked_until > ${SQLITE_NOW_MS}
+           THEN updated_at ELSE NULL END
+       WHERE id = ? AND subscription_id = ?
+    `).bind(lease.lockToken, lease.jobId, input.subscriptionId));
+  }
 
   try {
     await env.DB.batch(statements);
   } catch {
+    if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+      return { status: "rejected", code: "job_lease_lost" };
+    }
     const concurrent = await readCredentialByIdempotencyKey(env.DB, input.idempotencyKey);
     if (concurrent?.issuance_request_fingerprint &&
         concurrent.issuance_fingerprint_key_version !== null) {
@@ -474,6 +591,9 @@ export async function issueVlessCredential(
           )) {
         return { status: "rejected", code: "idempotency_replay_inactive" };
       }
+      if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+        return { status: "rejected", code: "job_lease_lost" };
+      }
       return successResult("already_issued", concurrent, input);
     }
     return { status: "rejected", code: "issuance_conflict" };
@@ -486,5 +606,28 @@ export async function issueVlessCredential(
     return { status: "rejected", code: "issuance_conflict" };
   }
 
+  if (lease && !await ownsCommerceIssuanceLease(env.DB, lease, input.subscriptionId)) {
+    return { status: "rejected", code: "job_lease_lost" };
+  }
   return successResult("issued", issued, input);
+}
+
+export function issueVlessCredential(
+  env: CredentialIssuanceEnv,
+  input: IssueVlessCredentialInput
+): Promise<CredentialIssuanceResult> {
+  return issueVlessCredentialInternal(env, input, null);
+}
+
+/**
+ * Commerce issuance is fenced by the exact processing Job lease at the D1
+ * write boundary. A reclaimed runner may replay the same idempotency key with
+ * its new token, but a stale token cannot rotate or create a credential.
+ */
+export function issueVlessCredentialForCommerceJob(
+  env: CredentialIssuanceEnv,
+  input: CommerceJobCredentialIssuanceInput
+): Promise<CredentialIssuanceResult> {
+  const { jobId, lockToken, ...credentialInput } = input;
+  return issueVlessCredentialInternal(env, credentialInput, { jobId, lockToken });
 }
