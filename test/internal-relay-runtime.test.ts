@@ -86,9 +86,10 @@ describe("internal Relay runtime composition", () => {
     expect(runtime?.coordinator).toBe(setup.coordinatorStub);
     expect(runtime?.quotaLedger).toBe(setup.quotaStub);
     expect(setup.coordinatorIdFromName).toHaveBeenCalledExactlyOnceWith("worker-internal-0001");
-    expect(setup.quotaIdFromName).toHaveBeenCalledExactlyOnceWith("subscription-internal-0001");
+    expect(setup.quotaIdFromName).toHaveBeenCalledExactlyOnceWith("subscription:subscription-internal-0001");
     expect(setup.coordinatorGet).toHaveBeenCalledExactlyOnceWith("worker-internal-0001");
-    expect(setup.quotaGet).toHaveBeenCalledExactlyOnceWith("subscription-internal-0001");
+    expect(setup.quotaGet).toHaveBeenCalledExactlyOnceWith("subscription:subscription-internal-0001");
+    expect(typeof runtime?.ensureQuotaLedger).toBe("function");
     expect(typeof runtime?.authenticate).toBe("function");
   });
 
