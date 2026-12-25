@@ -85,6 +85,21 @@ function associatedData(identity: CommerceCredentialIntentIdentity, keyVersion: 
   }));
 }
 
+function validKeyring(keys: readonly CommerceCredentialIntentKey[]): boolean {
+  if (keys.length === 0 || keys.length > MAX_KEYRING_ENTRIES) return false;
+  const versions = new Set<number>();
+  let activeCount = 0;
+  for (const key of keys) {
+    const raw = decodeBase64Url(key.secretBase64Url);
+    if (!Number.isSafeInteger(key.version) || key.version <= 0 ||
+        (key.status !== "active" && key.status !== "verify_only") ||
+        !raw || raw.byteLength !== 32 || versions.has(key.version)) return false;
+    if (key.status === "active") activeCount += 1;
+    versions.add(key.version);
+  }
+  return activeCount === 1;
+}
+
 async function importKey(secretBase64Url: string): Promise<CryptoKey | null> {
   const raw = decodeBase64Url(secretBase64Url);
   if (!raw || raw.byteLength !== 32) return null;
@@ -138,8 +153,7 @@ export async function encryptCommerceCredentialIntent(
     throw new Error("commerce_credential_intent_invalid_input");
   }
   const active = keys.find(key => key.status === "active");
-  if (!active || keys.length === 0 || keys.length > MAX_KEYRING_ENTRIES ||
-      keys.filter(key => key.status === "active").length !== 1) {
+  if (!active || !validKeyring(keys)) {
     throw new Error("commerce_credential_intent_keyring_invalid");
   }
   const key = await importKey(active.secretBase64Url);
@@ -169,9 +183,8 @@ export async function decryptCommerceCredentialIntent(
   keys: readonly CommerceCredentialIntentKey[]
 ): Promise<CommerceCredentialIntentPayload | null> {
   if (!encrypted || typeof encrypted.ciphertext !== "string" ||
-      !validIdentity(identity) || !Number.isSafeInteger(encrypted.keyVersion) ||
-      encrypted.keyVersion <= 0 || keys.length === 0 || keys.length > MAX_KEYRING_ENTRIES ||
-      keys.filter(key => key.status === "active").length !== 1) return null;
+      !validIdentity(identity) || !validKeyring(keys) ||
+      !Number.isSafeInteger(encrypted.keyVersion) || encrypted.keyVersion <= 0) return null;
   const keyEntry = keys.find(key => key.version === encrypted.keyVersion);
   if (!keyEntry) return null;
   const parts = encrypted.ciphertext.split(".");
