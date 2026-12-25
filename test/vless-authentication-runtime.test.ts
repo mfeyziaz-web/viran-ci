@@ -5,7 +5,7 @@ function keyrings() {
   const bytes = new Uint8Array(32).fill(41);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  const encryption = btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  const encryption = btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return {
     VIRAN_CREDENTIAL_ENCRYPTION_KEYRING: JSON.stringify([{
       version: 1,
