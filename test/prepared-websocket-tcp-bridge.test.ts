@@ -21,9 +21,14 @@ class FakeWebSocket extends EventTarget implements RelayWebSocket {
 
   close(code = 1000, reason = ""): void {
     if (this.readyState !== 1) return;
-    this.readyState = 3;
     this.closed = { code, reason };
-    this.dispatchEvent(new Event("close"));
+    this.dispatchClose(code, true, reason);
+  }
+
+  dispatchClose(code: number, wasClean: boolean, reason = ""): void {
+    this.readyState = 3;
+    const event = Object.assign(new Event("close"), { code, wasClean, reason });
+    this.dispatchEvent(event);
   }
 
   message(data: unknown): void {
@@ -293,6 +298,89 @@ describe("createPreparedWebSocketTcpBridge", () => {
     expect(result.bytesUp + result.bytesDown).toBe(5);
     expect(result.totalBytes).toBe(5);
     expect(forwardedUp + forwardedDown).toBeLessThanOrEqual(5);
+  });
+
+
+  it("records clean peer close evidence only for a normal clean close", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant());
+
+    ws.dispatchClose(1000, true, "peer_finished");
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("websocket_clean_peer_close");
+    expect(result.uncertain).toBe(false);
+    expect(result.closeEvidence).toMatchObject({
+      classification: "clean_peer_close",
+      code: 1000,
+      wasClean: true,
+      reason: "peer_finished"
+    });
+    expect(result.closeEvidence?.observedAtMs).toBeGreaterThan(0);
+  });
+
+  it("marks abnormal or unclean peer close as uncertain", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant());
+
+    ws.dispatchClose(1006, false, "network_lost");
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("websocket_abnormal_close");
+    expect(result.uncertain).toBe(true);
+    expect(result.closeEvidence).toMatchObject({
+      classification: "abnormal_peer_close",
+      code: 1006,
+      wasClean: false,
+      reason: "network_lost"
+    });
+  });
+
+  it("does not turn a locally initiated close into peer close evidence", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant());
+
+    bridge.close();
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("local_close");
+    expect(result.closeEvidence).toBeNull();
+    expect(result.uncertain).toBe(false);
+  });
+
+  it("treats TCP EOF as uncertain and never as WebSocket close evidence", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant());
+
+    tcp.end();
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("tcp_eof");
+    expect(result.uncertain).toBe(true);
+    expect(result.closeEvidence).toBeNull();
+  });
+
+  it("does not accept a later close event as evidence after a WebSocket error", async () => {
+    const ws = new FakeWebSocket();
+    const tcp = createTcpSocket();
+    const bridge = createPreparedWebSocketTcpBridge(ws, tcp.socket, identity);
+    bridge.start(grant());
+
+    ws.fail();
+    ws.dispatchClose(1000, true, "late_close_after_error");
+    const result = await bridge.done;
+
+    expect(result.reason).toBe("websocket_error");
+    expect(result.uncertain).toBe(true);
+    expect(result.closeEvidence).toBeNull();
   });
 
   it("marks a TCP write failure uncertain and does not refund reserved upload bytes", async () => {

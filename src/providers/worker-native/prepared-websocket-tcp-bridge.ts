@@ -29,6 +29,8 @@ export type PreparedRelayTerminalReason =
   | "local_close"
   | "websocket_closed_before_start"
   | "websocket_closed"
+  | "websocket_clean_peer_close"
+  | "websocket_abnormal_close"
   | "websocket_error"
   | "tcp_eof"
   | "quota_exhausted"
@@ -37,11 +39,20 @@ export type PreparedRelayTerminalReason =
   | "backpressure"
   | "transport_error";
 
+export interface RelayWebSocketCloseEvidence {
+  classification: "clean_peer_close" | "abnormal_peer_close";
+  code: number;
+  wasClean: boolean;
+  reason: string;
+  observedAtMs: number;
+}
+
 export interface PreparedRelayTerminalResult {
   reason: PreparedRelayTerminalReason;
   started: boolean;
   uncertain: boolean;
   grantId: string | null;
+  closeEvidence: RelayWebSocketCloseEvidence | null;
   bytesUp: number;
   bytesDown: number;
   totalBytes: number;
@@ -151,6 +162,7 @@ export function createPreparedWebSocketTcpBridge(
   let activeGrantFingerprint: string | null = null;
   let terminalReason: PreparedRelayTerminalReason = "local_close";
   let terminalUncertain = false;
+  let closeEvidence: RelayWebSocketCloseEvidence | null = null;
   let pumps: Promise<void>[] = [];
   let finalizing = false;
   let resolveDone!: (result: PreparedRelayTerminalResult) => void;
@@ -181,6 +193,7 @@ export function createPreparedWebSocketTcpBridge(
       started: activeGrant !== null,
       uncertain: terminalUncertain,
       grantId: activeGrant?.grantId ?? null,
+      closeEvidence,
       bytesUp: snapshot?.bytesUp ?? 0,
       bytesDown: snapshot?.bytesDown ?? 0,
       totalBytes: snapshot?.totalBytes ?? 0
@@ -238,11 +251,39 @@ export function createPreparedWebSocketTcpBridge(
     }
   };
 
-  const onClose = () => terminate(
-    currentState === "prepared" ? "websocket_closed_before_start" : "websocket_closed",
-    1000,
-    false
-  );
+  const onClose = (event: Event) => {
+    // Only an observed peer close event can provide close evidence. A local
+    // close is initiated after state becomes stopped and is therefore ignored.
+    if (currentState === "stopped") return;
+    const closeEvent = event as CloseEvent;
+    const code = Number.isInteger(closeEvent.code) ? closeEvent.code : 0;
+    const wasClean = closeEvent.wasClean === true;
+    // Keep the accepted close condition deliberately strict. A clean flag
+    // paired with an absent/non-normal code is not sufficient to release a slot.
+    const cleanPeerClose = wasClean && code === 1000;
+    closeEvidence = {
+      classification: cleanPeerClose ? "clean_peer_close" : "abnormal_peer_close",
+      code,
+      wasClean,
+      reason: typeof closeEvent.reason === "string" ? closeEvent.reason : "",
+      observedAtMs: Date.now()
+    };
+    if (currentState === "prepared") {
+      terminate(
+        cleanPeerClose ? "websocket_closed_before_start" : "websocket_abnormal_close",
+        1000,
+        false,
+        !cleanPeerClose
+      );
+      return;
+    }
+    terminate(
+      cleanPeerClose ? "websocket_clean_peer_close" : "websocket_abnormal_close",
+      1000,
+      false,
+      !cleanPeerClose
+    );
+  };
   const onError = () => terminate("websocket_error", 1011, true, currentState === "running");
 
   webSocket.binaryType = "arraybuffer";
@@ -300,7 +341,9 @@ export function createPreparedWebSocketTcpBridge(
       while (currentState === "running") {
         const next = await reader.read();
         if (next.done) {
-          terminate("tcp_eof");
+          // TCP EOF is a half-close/transport observation, not peer WebSocket
+          // close evidence; keep the lifecycle uncertain for Coordinator release.
+          terminate("tcp_eof", 1000, true, true);
           return;
         }
         const chunk = next.value;
