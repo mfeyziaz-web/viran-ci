@@ -155,13 +155,6 @@ export async function settleAndCloseRelay(
   if (!sameConnection(connection, identity)) {
     return preserveUncertainty(quota, identity.grantId, "coordinator_identity", "connection_identity_mismatch");
   }
-  if (connection.state === "closed") {
-    const id = closeEvidenceId(identity, evidence);
-    return connection.closeEvidenceId === id && connection.closedAtMs === evidence.observedAtMs
-      ? { status: "closed", connection, grantId: identity.grantId, reportId: reportId(identity), bytesUp: terminal.bytesUp, bytesDown: terminal.bytesDown, replayed: true }
-      : { status: "rejected", stage: "coordinator_readback", code: "connection_closed_with_different_evidence" };
-  }
-
   const id = await stableId("relay-report-v1", [
     identity.connectionId, identity.fencingToken, identity.grantId
   ]);
@@ -171,6 +164,12 @@ export async function settleAndCloseRelay(
   const commandBase = await stableId("relay-terminal-v1", [
     identity.connectionId, identity.fencingToken, identity.grantId
   ]);
+
+  if (connection.state === "closed") {
+    return connection.closeEvidenceId === closeId && connection.closedAtMs === evidence.observedAtMs
+      ? { status: "closed", connection, grantId: identity.grantId, reportId: id, bytesUp: terminal.bytesUp, bytesDown: terminal.bytesDown, replayed: true }
+      : { status: "rejected", stage: "coordinator_readback", code: "connection_closed_with_different_evidence" };
+  }
   const observedAtMs = evidence.observedAtMs;
   const settledAtMs = now();
   if (!Number.isSafeInteger(settledAtMs) || settledAtMs < observedAtMs) {
