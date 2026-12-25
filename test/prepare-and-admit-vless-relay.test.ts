@@ -303,6 +303,55 @@ describe("D3-C prepared socket and admission composition", () => {
     expect(s.events).not.toContain("bridge.start");
   });
 
+  it("fails closed before opening a socket when quota ledger provisioning is pending", async () => {
+    const s = setup();
+    const result = await prepareAndAdmitVlessRelay({
+      authenticated: authenticated(s.input),
+      request: vlessRequest,
+      webSocket,
+      admission: s.input,
+      coordinator: s.coordinator,
+      quotaLedger: s.ledger,
+      ensureQuotaLedger: async () => ({
+        status: "pending",
+        subscriptionId: s.input.subscriptionId,
+        code: "durable_object_unavailable"
+      }),
+      connectTcp: s.connectTcp,
+      createBridge: s.createBridge
+    });
+    expect(result).toEqual({
+      status: "uncertain",
+      stage: "quota_ledger_provisioning",
+      code: "durable_object_unavailable"
+    });
+    expect(s.events).toEqual([]);
+  });
+
+  it("rejects inactive subscriptions before opening a socket or reserving capacity", async () => {
+    const s = setup();
+    const result = await prepareAndAdmitVlessRelay({
+      authenticated: authenticated(s.input),
+      request: vlessRequest,
+      webSocket,
+      admission: s.input,
+      coordinator: s.coordinator,
+      quotaLedger: s.ledger,
+      ensureQuotaLedger: async () => ({
+        status: "rejected",
+        code: "subscription_inactive"
+      }),
+      connectTcp: s.connectTcp,
+      createBridge: s.createBridge
+    });
+    expect(result).toEqual({
+      status: "rejected",
+      stage: "quota_ledger_provisioning",
+      code: "subscription_inactive"
+    });
+    expect(s.events).toEqual([]);
+  });
+
   it("does not reserve capacity when TCP socket opening fails", async () => {
     const s = setup();
     const failingConnect: TcpConnect = () => {
