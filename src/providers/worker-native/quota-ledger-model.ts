@@ -108,6 +108,11 @@ function canAllocate(state: QuotaLedgerState, nowMs: number): string | null {
   if (state.status !== "active") return "subscription_not_active";
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) return "invalid_timestamp";
   if (nowMs >= state.expiresAtMs) return "subscription_expired";
+  if (!Number.isSafeInteger(state.limitBytes) || state.limitBytes <= 0 ||
+      !Number.isSafeInteger(state.consumedBytes) || state.consumedBytes < 0 ||
+      !Number.isSafeInteger(state.reservedBytes) || state.reservedBytes < 0) {
+    return "quota_invariant_violation";
+  }
   const occupiedBytes = state.consumedBytes + state.reservedBytes;
   if (!Number.isSafeInteger(occupiedBytes) || occupiedBytes > state.limitBytes) {
     return "quota_invariant_violation";

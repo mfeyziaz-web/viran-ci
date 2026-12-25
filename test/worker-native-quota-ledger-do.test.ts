@@ -984,4 +984,78 @@ describe("SQLite-backed quota ledger Durable Object adapter", () => {
     expect(revoked.reservedBytes).toBe(30);
     expect((await stub.getState())?.grants["grant-a"].status).toBe("uncertain");
   });
+  it("persists an exact partial grant, idempotent retry, and unused-reservation release", async () => {
+    const stub = newStub();
+    await stub.createLedger("subscription-partial", 100, 1_900_000_000_000);
+    await stub.openSession({
+      sessionId: "partial-session", assignmentId: "partial-assignment",
+      workerId: "partial-worker", sourceInstanceId: "partial-instance",
+      measurementEpoch: "partial-epoch", nowMs: Date.now()
+    });
+    await stub.issueGrant({
+      sessionId: "partial-session", grantId: "partial-full-grant", sequence: 1,
+      requestedBytes: 80, nowMs: Date.now(), ...GRANT_LEASE
+    });
+    expect(await stub.settleGrant({
+      grantId: "partial-full-grant", reportId: "partial-full-report",
+      bytesUp: 40, bytesDown: 37, observedAtMs: GRANT_LEASE.issuedAtMs + 1_000
+    })).toMatchObject({ ok: true });
+    expect(await stub.getState()).toMatchObject({ consumedBytes: 77, reservedBytes: 0 });
+
+    const request = {
+      sessionId: "partial-session", grantId: "partial-grant", sequence: 2,
+      requestedBytes: 40, nowMs: Date.now(), ...GRANT_LEASE
+    };
+    const first = await stub.issueGrant(request);
+    expect(first).toMatchObject({
+      ok: true,
+      value: { requestedBytes: 40, grantedBytes: 23, status: "open" },
+      state: { consumedBytes: 77, reservedBytes: 23 }
+    });
+    const outboxAfterFirst = await stub.getPendingOutbox();
+    expect(await stub.issueGrant(request)).toEqual(first);
+    expect(await stub.getPendingOutbox()).toHaveLength(outboxAfterFirst.length);
+    expect(await stub.getState()).toMatchObject({ consumedBytes: 77, reservedBytes: 23 });
+
+    const conflict = await stub.issueGrant({ ...request, requestedBytes: 41 });
+    expect(conflict).toMatchObject({ ok: false, code: "grant_id_conflict" });
+    expect(await stub.getState()).toMatchObject({ consumedBytes: 77, reservedBytes: 23 });
+
+    const settled = await stub.settleGrant({
+      grantId: "partial-grant", reportId: "partial-report",
+      bytesUp: 3, bytesDown: 5, observedAtMs: GRANT_LEASE.issuedAtMs + 2_000
+    });
+    expect(settled).toMatchObject({ ok: true, value: { grantedBytes: 23, reportedBytes: 8 } });
+    expect(await stub.getState()).toMatchObject({ consumedBytes: 85, reservedBytes: 0 });
+  });
+
+  it("does not mutate the Durable Object when quota is exhausted", async () => {
+    const stub = newStub();
+    await stub.createLedger("subscription-exhausted", 100, 1_900_000_000_000);
+    await stub.openSession({
+      sessionId: "exhausted-session", assignmentId: "exhausted-assignment",
+      workerId: "exhausted-worker", sourceInstanceId: "exhausted-instance",
+      measurementEpoch: "exhausted-epoch", nowMs: Date.now()
+    });
+    await stub.issueGrant({
+      sessionId: "exhausted-session", grantId: "exhausted-first", sequence: 1,
+      requestedBytes: 100, nowMs: Date.now(), ...GRANT_LEASE
+    });
+    // The allocator permits only one unresolved Grant per Session. Settle the
+    // full reservation first so the next request reaches the zero-quota guard.
+    expect(await stub.settleGrant({
+      grantId: "exhausted-first", reportId: "exhausted-report",
+      bytesUp: 40, bytesDown: 60, observedAtMs: GRANT_LEASE.issuedAtMs + 1_000
+    })).toMatchObject({ ok: true });
+    const before = await stub.getState();
+    const outboxBefore = await stub.getPendingOutbox();
+    const rejected = await stub.issueGrant({
+      sessionId: "exhausted-session", grantId: "exhausted-second", sequence: 2,
+      requestedBytes: 1, nowMs: Date.now(), ...GRANT_LEASE
+    });
+    expect(rejected).toMatchObject({ ok: false, code: "quota_exhausted" });
+    expect(await stub.getState()).toEqual(before);
+    expect(await stub.getPendingOutbox()).toEqual(outboxBefore);
+  });
+
 });
