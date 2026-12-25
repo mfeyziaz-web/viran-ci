@@ -26,8 +26,8 @@ import type {
   RelayStartResult,
   VerifiedRelayByteGrant
 } from "../src/providers/worker-native/prepared-websocket-tcp-bridge";
-import type { PreparedRelayTerminalResult, RelayWebSocket } from "../src/providers/worker-native/prepared-websocket-tcp-bridge";
-import type { TcpRelaySocket } from "../src/providers/worker-native/websocket-tcp-bridge";
+import type { PreparedRelayTerminalResult } from "../src/providers/worker-native/prepared-websocket-tcp-bridge";
+import type { RelayWebSocket, TcpRelaySocket } from "../src/providers/worker-native/websocket-tcp-bridge";
 import type { TcpConnect, TcpSocketLike } from "../src/providers/worker-native/tcp-socket-opener";
 import type { AuthenticatedVlessIdentity } from "../src/providers/worker-native/vless-authentication";
 import type { VlessTcpRequest } from "../src/providers/worker-native/vless";
