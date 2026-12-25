@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
 import {
   issueVlessCredential,
   type CredentialIssuanceEnv,
@@ -104,6 +105,55 @@ async function credentialRows(subscriptionId: string) {
 }
 
 describe("idempotent VLESS credential issuance", () => {
+  it("integrates the config builder with the D1 issuer and ownership resolver", async () => {
+    const fixture = await seedIssuanceFixture("builder-issuer-" + crypto.randomUUID());
+    const endpointMetadataJson = JSON.stringify({
+      schemaVersion: 1,
+      protocol: "vless",
+      transport: "ws",
+      publicBaseUrl: "https://edge.example.test",
+      webSocketPath: "/ws",
+      endpointRevision: "test-revision-1"
+    });
+    const built = buildVlessCredentialConfig({
+      serviceUrl: "https://edge.example.test",
+      endpointMetadataJson,
+      displayName: "Customer One"
+    });
+    const input = request(fixture, {
+      vlessUserId: built.credentialUserId,
+      configText: built.configText
+    });
+
+    const issued = await issueVlessCredential(ISSUANCE_ENV, input);
+    expect(issued).toMatchObject({
+      status: "issued",
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId
+    });
+
+    const resolved = await resolveActiveCredentialForCustomerSubscription({
+      DB: env.PRODUCTION_MIGRATION_DB,
+      lookupKeys: [LOOKUP_KEY],
+      decryptCredential: createCredentialDecryptor([ENCRYPTION_KEY])
+    }, {
+      subscriptionId: fixture.subscriptionId,
+      customerUserId: fixture.userId,
+      now: NOW + 2
+    });
+    expect(resolved).toMatchObject({
+      status: "active",
+      credentialId: issued.status === "issued" ? issued.credentialId : "",
+      configText: built.configText,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId
+    });
+    expect(built.endpointRevision).toBe("test-revision-1");
+    expect(built.configText).toContain("#Customer%20One");
+    expect(built.configText).not.toContain("cloudflare_account");
+  });
+
   it("encrypts config and atomically persists the credential and lookup digest", async () => {
     const fixture = await seedIssuanceFixture("issue-success-" + crypto.randomUUID());
     const input = request(fixture);
