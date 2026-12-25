@@ -84,12 +84,11 @@ function cleanCloseEvidence(
   return evidence;
 }
 
-function reportId(identity: RelayTerminalIdentity): string {
-  return `relay-terminal-v1:${identity.connectionId}:${identity.fencingToken}:${identity.grantId}`;
-}
-
-function closeEvidenceId(identity: RelayTerminalIdentity, evidence: RelayWebSocketCloseEvidence): string {
-  return `relay-close-v1:${identity.connectionId}:${identity.fencingToken}:${evidence.code}:${evidence.observedAtMs}`;
+async function stableId(prefix: string, value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return `${prefix}:${hex}`;
 }
 
 function settledReportMatches(
@@ -163,11 +162,28 @@ export async function settleAndCloseRelay(
       : { status: "rejected", stage: "coordinator_readback", code: "connection_closed_with_different_evidence" };
   }
 
-  const id = reportId(identity);
+  const id = await stableId("relay-report-v1", [
+    identity.connectionId, identity.fencingToken, identity.grantId
+  ]);
+  const closeId = await stableId("relay-close-v1", [
+    identity.connectionId, identity.fencingToken, evidence.code, evidence.observedAtMs
+  ]);
+  const commandBase = await stableId("relay-terminal-v1", [
+    identity.connectionId, identity.fencingToken, identity.grantId
+  ]);
   const observedAtMs = evidence.observedAtMs;
   const settledAtMs = now();
   if (!Number.isSafeInteger(settledAtMs) || settledAtMs < observedAtMs) {
     return preserveUncertainty(quota, identity.grantId, "settlement_clock", "invalid_settlement_clock");
+  }
+
+  let previouslySettled: boolean;
+  try {
+    previouslySettled = settledReportMatches(
+      await quota.getState(), identity, id, terminal, observedAtMs
+    );
+  } catch {
+    return preserveUncertainty(quota, identity.grantId, "quota_preflight_readback", "quota_readback_unavailable");
   }
 
   let settlement: QuotaResult<ByteGrant> | null = null;
@@ -198,8 +214,6 @@ export async function settleAndCloseRelay(
     );
   }
 
-  const closeId = closeEvidenceId(identity, evidence);
-  const commandBase = `relay-terminal:${identity.connectionId}:${identity.fencingToken}`;
   if (connection.state !== "closing") {
     const at = now();
     if (!Number.isSafeInteger(at) || at < observedAtMs) {
@@ -210,7 +224,7 @@ export async function settleAndCloseRelay(
       begun = await coordinator.beginClose({
         connectionId: identity.connectionId,
         commandId: `${commandBase}:begin`,
-        payloadHash: JSON.stringify(["begin_close", identity.connectionId, identity.fencingToken, closeId]),
+        payloadHash: await stableId("relay-command-payload-v1", ["begin_close", identity.connectionId, identity.fencingToken, closeId]),
         fencingToken: identity.fencingToken,
         nowMs: at
       });
@@ -236,7 +250,7 @@ export async function settleAndCloseRelay(
     confirmed = await coordinator.confirmClose({
       connectionId: identity.connectionId,
       commandId: `${commandBase}:confirm`,
-      payloadHash: JSON.stringify(["confirm_close", identity.connectionId, identity.fencingToken, closeId, observedAtMs]),
+      payloadHash: await stableId("relay-command-payload-v1", ["confirm_close", identity.connectionId, identity.fencingToken, closeId, observedAtMs]),
       fencingToken: identity.fencingToken,
       closeEvidenceId: closeId,
       closedAtMs: observedAtMs
@@ -267,6 +281,6 @@ export async function settleAndCloseRelay(
     reportId: id,
     bytesUp: terminal.bytesUp,
     bytesDown: terminal.bytesDown,
-    replayed: settlement?.ok ? settlement.value.status === "settled" && settlement.state.reports[id]?.settledAtMs !== settledAtMs : true
+    replayed: previouslySettled
   };
 }
