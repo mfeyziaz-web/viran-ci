@@ -136,7 +136,8 @@ export async function prepareAndAdmitVlessRelay(
   if (provisioning.status === "rejected") {
     return { status: "rejected", stage: "quota_ledger_provisioning", code: provisioning.code };
   }
-  if (provisioning.subscriptionId !== input.admission.subscriptionId) {
+  if (provisioning.subscriptionId !== input.admission.subscriptionId ||
+      provisioning.ledgerKey !== `subscription:${input.admission.subscriptionId}`) {
     return { status: "uncertain", stage: "quota_ledger_provisioning", code: "provisioning_identity_mismatch" };
   }
 
