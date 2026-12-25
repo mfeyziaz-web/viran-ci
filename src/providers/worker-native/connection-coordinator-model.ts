@@ -453,7 +453,6 @@ export function beginConnectionClose(
   if (record.fencingToken !== input.fencingToken) {
     return { ok: false, state, code: "stale_fencing_token" };
   }
-  if (record.state === "revoked") return { ok: false, state, code: "connection_revoked" };
   if (record.state === "closing") return { ok: false, state, code: "connection_already_closing" };
   return commitCommand(state, input, "begin_close", { ...record, state: "closing" });
 }
@@ -484,8 +483,8 @@ export function confirmConnectionClose(
   if (record.fencingToken !== input.fencingToken) {
     return { ok: false, state, code: "stale_fencing_token" };
   }
-  if (record.state === "pending") {
-    return { ok: false, state, code: "pending_connection_has_no_relay_close" };
+  if (record.state !== "closing") {
+    return { ok: false, state, code: "connection_not_closing" };
   }
   if (input.closedAtMs < record.createdAtMs) {
     return { ok: false, state, code: "invalid_close_timestamp" };
