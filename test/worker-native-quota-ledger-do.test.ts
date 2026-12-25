@@ -1041,6 +1041,12 @@ describe("SQLite-backed quota ledger Durable Object adapter", () => {
       sessionId: "exhausted-session", grantId: "exhausted-first", sequence: 1,
       requestedBytes: 100, nowMs: Date.now(), ...GRANT_LEASE
     });
+    // The allocator permits only one unresolved Grant per Session. Settle the
+    // full reservation first so the next request reaches the zero-quota guard.
+    expect(await stub.settleGrant({
+      grantId: "exhausted-first", reportId: "exhausted-report",
+      bytesUp: 40, bytesDown: 60, observedAtMs: GRANT_LEASE.issuedAtMs + 1_000
+    })).toMatchObject({ ok: true });
     const before = await stub.getState();
     const outboxBefore = await stub.getPendingOutbox();
     const rejected = await stub.issueGrant({
