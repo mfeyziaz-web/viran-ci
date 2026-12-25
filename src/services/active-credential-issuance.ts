@@ -550,16 +550,29 @@ async function issueVlessCredentialInternal(
   `).bind(...lookupBindings));
 
   if (lease) {
-    // D1 batch is transactional. This final constraint-backed assertion makes
-    // a lease that expires during the batch abort and roll back every write.
+    // D1 batch is transactional. A failed foreign-key insert is a constraint-
+    // backed assertion: if the lease disappears during the batch, it aborts
+    // the transaction and rolls back rotation, credential, and lookup writes.
     statements.push(env.DB.prepare(`
-      UPDATE commerce_provisioning_jobs
-         SET updated_at = CASE
-           WHEN status = 'processing' AND lock_token = ?
-            AND locked_until > ${SQLITE_NOW_MS}
-           THEN updated_at ELSE NULL END
-       WHERE id = ? AND subscription_id = ?
-    `).bind(lease.lockToken, lease.jobId, input.subscriptionId));
+      INSERT INTO subscription_credential_lookup_hashes (
+        credential_id, key_version, lookup_hash, created_at
+      )
+      SELECT ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM commerce_provisioning_jobs j
+          WHERE j.id = ? AND j.subscription_id = ?
+            AND j.status = 'processing' AND j.lock_token = ?
+            AND j.locked_until > ${SQLITE_NOW_MS}
+       )
+    `).bind(
+      "__viran_lease_guard__" + lease.jobId,
+      activeLookupKey.version,
+      "0".repeat(64),
+      input.requestedAt,
+      lease.jobId,
+      input.subscriptionId,
+      lease.lockToken
+    ));
   }
 
   try {
