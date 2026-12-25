@@ -20,9 +20,9 @@ function snapshot(items: ResourceDemandSnapshot["items"]): ResourceDemandSnapsho
 
 describe("offline Resource Registry", () => {
   it("contains no enabled reservable resource until operational evidence is approved", () => {
-    expect(RESOURCE_REGISTRY.filter(entry =>
-      entry.category === "reservable" && entry.enabled
-    )).toEqual([]);
+    expect(RESOURCE_REGISTRY.some(entry =>
+      "allowedAccountingModes" in entry && entry.enabled
+    )).toBe(false);
     expect(getReservableResourceDefinition("concurrent_session_slots")).toBeNull();
     expect(getReservableResourceDefinition("assignment_commitment_slots")).toBeNull();
   });
