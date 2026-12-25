@@ -17,6 +17,8 @@ export type RelayByteReservation = {
 export class SharedRelayByteBudget {
   readonly grantId: string;
   readonly sessionId: string;
+  readonly subscriptionId: string;
+  readonly fencingToken: number;
   readonly assignmentId: string;
   readonly workerId: string;
   readonly sourceInstanceId: string;
@@ -32,6 +34,8 @@ export class SharedRelayByteBudget {
   constructor(input: {
     grantId: string;
     sessionId: string;
+    subscriptionId: string;
+    fencingToken: number;
     assignmentId: string;
     workerId: string;
     sourceInstanceId: string;
@@ -42,6 +46,7 @@ export class SharedRelayByteBudget {
     const ids = [
       input.grantId,
       input.sessionId,
+      input.subscriptionId,
       input.assignmentId,
       input.workerId,
       input.sourceInstanceId,
@@ -52,12 +57,17 @@ export class SharedRelayByteBudget {
         value.length < 1 || value.length > 128 || value.trim() !== value)) {
       throw new TypeError("relay_grant_identity_invalid");
     }
+    if (!Number.isSafeInteger(input.fencingToken) || input.fencingToken <= 0) {
+      throw new RangeError("relay_grant_fencing_token_invalid");
+    }
     if (!Number.isSafeInteger(input.limitBytes) || input.limitBytes <= 0) {
       throw new RangeError("relay_grant_limit_invalid");
     }
 
     this.grantId = input.grantId;
     this.sessionId = input.sessionId;
+    this.subscriptionId = input.subscriptionId;
+    this.fencingToken = input.fencingToken;
     this.assignmentId = input.assignmentId;
     this.workerId = input.workerId;
     this.sourceInstanceId = input.sourceInstanceId;
@@ -89,6 +99,8 @@ export class SharedRelayByteBudget {
   matchesIdentity(input: {
     grantId: string;
     sessionId: string;
+    subscriptionId: string;
+    fencingToken: number;
     assignmentId: string;
     workerId: string;
     sourceInstanceId: string;
@@ -97,6 +109,8 @@ export class SharedRelayByteBudget {
   }): boolean {
     return input.grantId === this.grantId &&
       input.sessionId === this.sessionId &&
+      input.subscriptionId === this.subscriptionId &&
+      input.fencingToken === this.fencingToken &&
       input.assignmentId === this.assignmentId &&
       input.workerId === this.workerId &&
       input.sourceInstanceId === this.sourceInstanceId &&

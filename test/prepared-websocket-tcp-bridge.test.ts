@@ -82,6 +82,8 @@ function createTcpSocket() {
 
 const identity: RelayConnectionIdentity = {
   sessionId: "session-1",
+  subscriptionId: "subscription-1",
+  fencingToken: 7,
   assignmentId: "assignment-1",
   workerId: "worker-1",
   sourceInstanceId: "instance-1",
@@ -313,6 +315,8 @@ describe("createPreparedWebSocketTcpBridge", () => {
     expect(result.reason).toBe("websocket_clean_peer_close");
     expect(result.uncertain).toBe(false);
     expect(result.closeEvidence).toMatchObject({
+      connectionId: "connection-1",
+      fencingToken: 7,
       classification: "clean_peer_close",
       code: 1000,
       wasClean: true,
@@ -333,6 +337,8 @@ describe("createPreparedWebSocketTcpBridge", () => {
     expect(result.reason).toBe("websocket_abnormal_close");
     expect(result.uncertain).toBe(true);
     expect(result.closeEvidence).toMatchObject({
+      connectionId: "connection-1",
+      fencingToken: 7,
       classification: "abnormal_peer_close",
       code: 1006,
       wasClean: false,

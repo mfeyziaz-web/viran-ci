@@ -10,6 +10,7 @@ A Relay terminal result may include a `closeEvidence` record only when the bridg
 
 The record is bound to the bridge's connection context and contains:
 
+- connection ID and Coordinator fencing token captured by the prepared bridge;
 - normalized classification: `clean_peer_close` or `abnormal_peer_close`;
 - observed WebSocket close code;
 - the browser/runtime `wasClean` flag;

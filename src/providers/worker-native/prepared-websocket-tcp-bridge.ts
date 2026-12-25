@@ -11,6 +11,8 @@ import type {
 
 export interface RelayConnectionIdentity {
   sessionId: string;
+  subscriptionId: string;
+  fencingToken: number;
   assignmentId: string;
   workerId: string;
   sourceInstanceId: string;
@@ -40,6 +42,8 @@ export type PreparedRelayTerminalReason =
   | "transport_error";
 
 export interface RelayWebSocketCloseEvidence {
+  connectionId: string;
+  fencingToken: number;
   classification: "clean_peer_close" | "abnormal_peer_close";
   code: number;
   wasClean: boolean;
@@ -94,6 +98,8 @@ function grantIdentityMatches(
   identity: RelayConnectionIdentity
 ): boolean {
   return grant.sessionId === identity.sessionId &&
+    grant.subscriptionId === identity.subscriptionId &&
+    grant.fencingToken === identity.fencingToken &&
     grant.assignmentId === identity.assignmentId &&
     grant.workerId === identity.workerId &&
     grant.sourceInstanceId === identity.sourceInstanceId &&
@@ -102,10 +108,13 @@ function grantIdentityMatches(
 }
 
 function grantFingerprint(grant: VerifiedRelayByteGrant): string {
-  return [
+  // A fixed JSON tuple avoids delimiter-collision ambiguity in identity fields.
+  return JSON.stringify([
     grant.grantId,
     grant.grantSequence,
     grant.sessionId,
+    grant.subscriptionId,
+    grant.fencingToken,
     grant.assignmentId,
     grant.workerId,
     grant.sourceInstanceId,
@@ -113,7 +122,7 @@ function grantFingerprint(grant: VerifiedRelayByteGrant): string {
     grant.connectionId,
     grant.limitBytes,
     grant.expiresAtMs
-  ].join("|");
+  ]);
 }
 
 /**
@@ -262,6 +271,8 @@ export function createPreparedWebSocketTcpBridge(
     // paired with an absent/non-normal code is not sufficient to release a slot.
     const cleanPeerClose = wasClean && code === 1000;
     closeEvidence = {
+      connectionId: identity.connectionId,
+      fencingToken: identity.fencingToken,
       classification: cleanPeerClose ? "clean_peer_close" : "abnormal_peer_close",
       code,
       wasClean,
@@ -403,6 +414,8 @@ export function createPreparedWebSocketTcpBridge(
         budget = new SharedRelayByteBudget({
           grantId: grant.grantId,
           sessionId: grant.sessionId,
+          subscriptionId: grant.subscriptionId,
+          fencingToken: grant.fencingToken,
           assignmentId: grant.assignmentId,
           workerId: grant.workerId,
           sourceInstanceId: grant.sourceInstanceId,

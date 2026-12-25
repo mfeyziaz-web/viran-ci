@@ -5,6 +5,8 @@ function budget(limitBytes = 10) {
   return new SharedRelayByteBudget({
     grantId: "grant-1",
     sessionId: "session-1",
+    subscriptionId: "subscription-1",
+    fencingToken: 7,
     assignmentId: "assignment-1",
     workerId: "worker-1",
     sourceInstanceId: "instance-1",
@@ -53,6 +55,8 @@ describe("SharedRelayByteBudget", () => {
     expect(value.matchesIdentity({
       grantId: "grant-1",
       sessionId: "session-1",
+      subscriptionId: "subscription-1",
+      fencingToken: 7,
       assignmentId: "assignment-1",
       workerId: "worker-1",
       sourceInstanceId: "instance-1",
@@ -62,6 +66,8 @@ describe("SharedRelayByteBudget", () => {
     expect(value.matchesIdentity({
       grantId: "grant-1",
       sessionId: "session-1",
+      subscriptionId: "subscription-1",
+      fencingToken: 7,
       assignmentId: "assignment-1",
       workerId: "worker-1",
       sourceInstanceId: "instance-1",
@@ -75,6 +81,8 @@ describe("SharedRelayByteBudget", () => {
     expect(() => new SharedRelayByteBudget({
       grantId: " ",
       sessionId: "s",
+      subscriptionId: "sub",
+      fencingToken: 1,
       assignmentId: "a",
       workerId: "w",
       sourceInstanceId: "i",
