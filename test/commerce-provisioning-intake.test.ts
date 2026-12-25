@@ -479,6 +479,9 @@ describe("commerce credential intent D1 store", () => {
       configText: payload.configText,
       idempotencyKey: "commerce-job-issuance-" + fixture.jobId,
       requestedAt: fixture.now + 1
+    }, {
+      jobId: fixture.jobId,
+      lockToken: fixture.lockToken
     });
     expect(issued.status).toBe("issued");
     if (issued.status !== "issued") throw new Error("test_intent_credential_not_issued");
