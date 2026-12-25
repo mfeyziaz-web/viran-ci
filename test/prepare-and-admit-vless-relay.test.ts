@@ -284,7 +284,7 @@ describe("D3-C prepared socket and admission composition", () => {
     expect(result).toMatchObject({
       status: "rejected", stage: "destination_policy", code: "unsafe_dns_answer"
     });
-    expect(s.events).toEqual([]);
+    expect(s.events).toEqual(["ledger.provision"]);
   });
 
   it("keeps an uncertain Coordinator occupied and closes only the local prepared bridge when readback mismatches", async () => {
@@ -381,7 +381,7 @@ describe("D3-C prepared socket and admission composition", () => {
     expect(result).toEqual({
       status: "rejected", stage: "destination_open", code: "tcp_socket_open_failed"
     });
-    expect(s.events).toEqual(["socket.open_failed"]);
+    expect(s.events).toEqual(["ledger.provision", "socket.open_failed"]);
     expect(s.coordinator.state.connections[s.input.connectionId]).toBeUndefined();
   });
 });
