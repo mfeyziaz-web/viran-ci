@@ -20,7 +20,7 @@ function validDisplayName(value: string): boolean {
     value.length > 0 &&
     value.length <= 64 &&
     value.trim() === value &&
-    !/[\\u0000-\\u001f\\u007f]/.test(value);
+    !/[\u0000-\u001f\u007f]/.test(value);
 }
 
 /**
