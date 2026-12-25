@@ -202,8 +202,17 @@ function setup(input = admissionRequest()) {
     }, socket);
     return bridge;
   };
+  const ensureQuotaLedger = async (nowMs: number) => {
+    events.push("ledger.provision");
+    expect(nowMs).toBe(input.nowMs);
+    return {
+      status: "provisioned" as const,
+      subscriptionId: input.subscriptionId,
+      ledgerKey: `subscription:${input.subscriptionId}`
+    };
+  };
   return {
-    input, events, coordinator, ledger, connectTcp, createBridge,
+    input, events, coordinator, ledger, connectTcp, createBridge, ensureQuotaLedger,
     get bridge() { return bridge; }
   };
 }
@@ -220,12 +229,14 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge,
       now: () => NOW + 1
     });
 
     expect(result.status).toBe("started");
+    expect(s.events.indexOf("ledger.provision")).toBeLessThan(s.events.indexOf("socket.open"));
     expect(s.events.indexOf("socket.open")).toBeLessThan(s.events.indexOf("bridge.prepare"));
     expect(s.events.indexOf("bridge.prepare")).toBeLessThan(s.events.indexOf("coordinator.reserve"));
     expect(s.events.indexOf("coordinator.activate")).toBeLessThan(s.events.indexOf("bridge.start"));
@@ -243,6 +254,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge
     });
@@ -261,6 +273,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       resolver: {
         async resolve4() { return [HOST]; },
@@ -271,7 +284,7 @@ describe("D3-C prepared socket and admission composition", () => {
     expect(result).toMatchObject({
       status: "rejected", stage: "destination_policy", code: "unsafe_dns_answer"
     });
-    expect(s.events).toEqual([]);
+    expect(s.events).toEqual(["ledger.provision"]);
   });
 
   it("keeps an uncertain Coordinator occupied and closes only the local prepared bridge when readback mismatches", async () => {
@@ -284,6 +297,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge,
       now: () => NOW + 1
@@ -296,6 +310,55 @@ describe("D3-C prepared socket and admission composition", () => {
     expect(s.bridge?.state).toBe("stopped");
     expect(s.events).toContain("socket.close");
     expect(s.events).not.toContain("bridge.start");
+  });
+
+  it("fails closed before opening a socket when quota ledger provisioning is pending", async () => {
+    const s = setup();
+    const result = await prepareAndAdmitVlessRelay({
+      authenticated: authenticated(s.input),
+      request: vlessRequest,
+      webSocket,
+      admission: s.input,
+      coordinator: s.coordinator,
+      quotaLedger: s.ledger,
+      ensureQuotaLedger: async () => ({
+        status: "pending",
+        subscriptionId: s.input.subscriptionId,
+        code: "durable_object_unavailable"
+      }),
+      connectTcp: s.connectTcp,
+      createBridge: s.createBridge
+    });
+    expect(result).toEqual({
+      status: "uncertain",
+      stage: "quota_ledger_provisioning",
+      code: "durable_object_unavailable"
+    });
+    expect(s.events).toEqual([]);
+  });
+
+  it("rejects inactive subscriptions before opening a socket or reserving capacity", async () => {
+    const s = setup();
+    const result = await prepareAndAdmitVlessRelay({
+      authenticated: authenticated(s.input),
+      request: vlessRequest,
+      webSocket,
+      admission: s.input,
+      coordinator: s.coordinator,
+      quotaLedger: s.ledger,
+      ensureQuotaLedger: async () => ({
+        status: "rejected",
+        code: "subscription_inactive"
+      }),
+      connectTcp: s.connectTcp,
+      createBridge: s.createBridge
+    });
+    expect(result).toEqual({
+      status: "rejected",
+      stage: "quota_ledger_provisioning",
+      code: "subscription_inactive"
+    });
+    expect(s.events).toEqual([]);
   });
 
   it("does not reserve capacity when TCP socket opening fails", async () => {
@@ -311,13 +374,14 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: failingConnect,
       createBridge: s.createBridge
     });
     expect(result).toEqual({
       status: "rejected", stage: "destination_open", code: "tcp_socket_open_failed"
     });
-    expect(s.events).toEqual(["socket.open_failed"]);
+    expect(s.events).toEqual(["ledger.provision", "socket.open_failed"]);
     expect(s.coordinator.state.connections[s.input.connectionId]).toBeUndefined();
   });
 });

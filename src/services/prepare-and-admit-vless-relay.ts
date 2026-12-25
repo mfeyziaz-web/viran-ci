@@ -19,10 +19,9 @@ import {
   type TcpSocketLike
 } from "../providers/worker-native/tcp-socket-opener";
 import type { TcpDnsResolver } from "../providers/worker-native/dns-destination-resolver";
-import type {
-  AuthenticatedVlessIdentity
-} from "../providers/worker-native/vless-authentication";
+import type { AuthenticatedVlessIdentity } from "../providers/worker-native/vless-authentication";
 import type { VlessTcpRequest } from "../providers/worker-native/vless";
+import type { QuotaLedgerProvisioningResult } from "./quota-ledger-provisioning";
 
 export type InternalRelayPreparationResult =
   | {
@@ -51,6 +50,7 @@ export interface PrepareAndAdmitVlessRelayInput {
   admission: AdmissionSagaRequest;
   coordinator: ConnectionAdmissionCoordinator;
   quotaLedger: ConnectionAdmissionQuotaLedger;
+  ensureQuotaLedger(nowMs: number): Promise<QuotaLedgerProvisioningResult>;
   connectTcp: TcpConnect;
   resolver?: TcpDnsResolver;
   createBridge?: InternalRelayBridgeFactory;
@@ -93,8 +93,6 @@ function adaptSocket(socket: TcpSocketLike): TcpRelaySocket {
     readable: socket.readable,
     writable: socket.writable,
     close() {
-      // The bridge API is synchronous; Cloudflare socket close may be async.
-      // Cleanup is initiated immediately and never changes Coordinator state.
       void Promise.resolve().then(() => socket.close()).catch(() => undefined);
     }
   };
@@ -105,30 +103,42 @@ function closeBridge(bridge: PreparedWebSocketTcpBridge | null): void {
   try {
     bridge.close();
   } catch {
-    // The connection remains occupied unless the terminal orchestrator proves closure.
+    // Coordinator occupancy is released only by authoritative terminal proof.
   }
 }
 
 /**
- * D3-C internal composition: validate authenticated identity, open a
- * policy-checked/pinned TCP socket, prepare bounded WebSocket/TCP listeners,
- * then run the existing Coordinator -> Quota Ledger -> Coordinator admission
- * saga and authoritative readback barrier.
+ * D3-D prerequisite composition: prove the subscription's deterministic
+ * Quota Ledger exists and matches its D1 commercial snapshot before opening a
+ * destination socket or reserving a Coordinator slot. Admission then uses the
+ * same ledger namespace identity. Grant sizing and lifetime remain trusted
+ * caller inputs; this function does not infer them from quota or duration.
  *
- * The bridge is prepared before admission but cannot forward until the
- * admission orchestrator starts it with the authoritative Verified Grant.
- * No grant sizing, IDs, timestamps, or lease values are generated here;
- * those must come from a separately approved trusted policy/caller.
- *
- * This is not a Worker route. It does not initialize Quota Ledger state,
- * forward the initial VLESS payload, settle usage, or release Coordinator
- * capacity. Those remain explicit later-stage responsibilities.
+ * This is still not a Worker route and does not forward the initial VLESS
+ * payload, settle usage, or release Coordinator capacity.
  */
 export async function prepareAndAdmitVlessRelay(
   input: PrepareAndAdmitVlessRelayInput
 ): Promise<InternalRelayPreparationResult> {
   if (!identityMatches(input.authenticated, input.request, input.admission)) {
     return { status: "rejected", stage: "identity", code: "authenticated_identity_mismatch" };
+  }
+
+  let provisioning: QuotaLedgerProvisioningResult;
+  try {
+    provisioning = await input.ensureQuotaLedger(input.admission.nowMs);
+  } catch {
+    return { status: "uncertain", stage: "quota_ledger_provisioning", code: "provisioning_result_unknown" };
+  }
+  if (provisioning.status === "pending") {
+    return { status: "uncertain", stage: "quota_ledger_provisioning", code: provisioning.code };
+  }
+  if (provisioning.status === "rejected") {
+    return { status: "rejected", stage: "quota_ledger_provisioning", code: provisioning.code };
+  }
+  if (provisioning.subscriptionId !== input.admission.subscriptionId ||
+      provisioning.ledgerKey !== `subscription:${input.admission.subscriptionId}`) {
+    return { status: "uncertain", stage: "quota_ledger_provisioning", code: "provisioning_identity_mismatch" };
   }
 
   let opened: Awaited<ReturnType<typeof openPolicyCheckedTcpSocket>>;
