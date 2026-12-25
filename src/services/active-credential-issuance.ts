@@ -233,7 +233,7 @@ async function readActiveCredential(
   subscriptionId: string
 ): Promise<ExistingCredentialRow | null> {
   return db.prepare(`
-    SELECT id, assignment_id, worker_id, credential_version, status,
+    SELECT id, subscription_id, assignment_id, worker_id, credential_version, status,
            issuance_idempotency_key, issuance_request_fingerprint,
            issuance_fingerprint_key_version, rotated_from_credential_id
       FROM subscription_credentials
