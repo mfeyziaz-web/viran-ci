@@ -220,12 +220,14 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge,
       now: () => NOW + 1
     });
 
     expect(result.status).toBe("started");
+    expect(s.events.indexOf("ledger.provision")).toBeLessThan(s.events.indexOf("socket.open"));
     expect(s.events.indexOf("socket.open")).toBeLessThan(s.events.indexOf("bridge.prepare"));
     expect(s.events.indexOf("bridge.prepare")).toBeLessThan(s.events.indexOf("coordinator.reserve"));
     expect(s.events.indexOf("coordinator.activate")).toBeLessThan(s.events.indexOf("bridge.start"));
