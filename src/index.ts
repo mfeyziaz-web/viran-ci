@@ -7,6 +7,7 @@ import { dispatchDueWorkerInfrastructureReconciliations } from "./services/worke
 import { dispatchQuotaOutboxScheduler } from "./services/quota-outbox-scheduler";
 import type { QuotaLedgerDO } from "./providers/worker-native/quota-ledger-do";
 import { parseCloudflareAccountTokenKeyringJson } from "./services/cloudflare-account-token-crypto";
+import type { VlessCredentialRuntimeBindings } from "./services/vless-credential-runtime";
 import {
   resolveDataPlaneProvisionerChallengeRuntime,
   type DataPlaneProvisionerChallengeRuntimeEnv
@@ -16,7 +17,8 @@ import { handleDataPlaneProvisionerChallengeRequest } from "./services/data-plan
 const SERVICE_NAME = "viran";
 const SERVICE_VERSION = "0.1.0";
 
-interface ScheduledRuntimeBindings extends DataPlaneProvisionerChallengeRuntimeEnv {
+interface ScheduledRuntimeBindings
+  extends DataPlaneProvisionerChallengeRuntimeEnv, VlessCredentialRuntimeBindings {
   VIRAN_DP_PROVISIONER_CHALLENGE_ENABLED?: string;
   DB?: D1Database;
   QUOTA_LEDGER?: DurableObjectNamespace<QuotaLedgerDO>;
