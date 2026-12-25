@@ -136,7 +136,7 @@ class MemoryQuota implements RelayTerminalQuotaLedger {
       nowMs: NOW - 1,
       issuedAtMs: NOW - 1,
       expiresAtMs: NOW + 30_000,
-      reportingCutoffAtMs: NOW + 600_000
+      reportingCutoffAtMs: NOW + 630_000
     });
     if (!admitted.ok) throw new Error(admitted.code);
     this.state = admitted.state;
