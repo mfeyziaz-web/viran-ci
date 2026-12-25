@@ -84,14 +84,19 @@ export async function prepareVlessCredential(
       typeof input.displayName !== "string" ||
       input.displayName.length === 0 || input.displayName.length > 64 ||
       input.displayName.trim() !== input.displayName ||
-      /[\u0000-\u001f\u007f]/.test(input.displayName)) {
+      /[\u0000-\u001f\u007f]/.test(input.displayName) ||
+      typeof input.endpointMetadataJson !== "string" ||
+      input.endpointMetadataJson.length === 0) {
     throw new Error("invalid_vless_credential_issuance_input");
   }
 
-  const metadata = parseVlessWebSocketEndpointMetadata(
-    JSON.parse(input.endpointMetadataJson) as unknown,
-    input.serviceUrl
-  );
+  let rawMetadata: unknown;
+  try {
+    rawMetadata = JSON.parse(input.endpointMetadataJson) as unknown;
+  } catch {
+    throw new Error("vless_endpoint_metadata_invalid");
+  }
+  const metadata = parseVlessWebSocketEndpointMetadata(rawMetadata, input.serviceUrl);
   if (!metadata) throw new Error("vless_endpoint_metadata_invalid");
 
   const lookupKey = activeLookupKey(input.lookupKeys);
@@ -109,7 +114,7 @@ export async function prepareVlessCredential(
   if (metadata.webSocketHost !== undefined) {
     config.searchParams.set("host", metadata.webSocketHost);
   }
-  config.hash = encodeURIComponent(input.displayName);
+  config.hash = input.displayName;
   const configText = config.toString();
 
   if (!isVlessConfigBoundToServiceUrl(
