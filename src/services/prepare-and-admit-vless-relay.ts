@@ -10,10 +10,9 @@ import type {
 import {
   createPreparedWebSocketTcpBridge,
   type PreparedWebSocketTcpBridge,
-  type RelayConnectionIdentity,
-  type RelayWebSocket
+  type RelayConnectionIdentity
 } from "../providers/worker-native/prepared-websocket-tcp-bridge";
-import type { TcpRelaySocket } from "../providers/worker-native/websocket-tcp-bridge";
+import type { RelayWebSocket, TcpRelaySocket } from "../providers/worker-native/websocket-tcp-bridge";
 import {
   openPolicyCheckedTcpSocket,
   type TcpConnect,
