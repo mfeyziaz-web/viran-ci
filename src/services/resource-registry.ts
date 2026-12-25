@@ -261,7 +261,11 @@ export function validateResourceDemandSnapshot(
       return { status: "rejected", code: "duplicate_resource_demand", resourceType: item.resourceType };
     }
     seen.add(item.resourceType);
+  }
 
+  // Check identity/uniqueness before registry eligibility so duplicate input
+  // is rejected deterministically even when its resource is not reservable.
+  for (const item of snapshot.items) {
     const definition = getResourceRegistryEntry(item.resourceType);
     if (!definition) {
       return { status: "rejected", code: "resource_unknown", resourceType: item.resourceType };
