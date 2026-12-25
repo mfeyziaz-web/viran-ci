@@ -529,7 +529,7 @@ async function issueVlessCredentialInternal(
           AND ca.status = 'active'
      )
      ${leaseGuardSql}
-  `.replace("AND s.id = ?\n          AND s.status", "AND s.id = ?\n          AND s.status")).bind(...insertBindings));
+  `).bind(...insertBindings));
 
   const lookupBindings: Array<string | number | null> = [
     credentialId, activeLookupKey.version, lookupHash, input.requestedAt,
