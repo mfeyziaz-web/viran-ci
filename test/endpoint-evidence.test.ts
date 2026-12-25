@@ -244,6 +244,37 @@ describe("StrictEndpointEvidenceEvaluator", () => {
     });
   });
 
+  it("fails closed for malformed active version entries", async () => {
+    const input = await fixtures();
+    const malformed = {
+      ...input,
+      controlPlane: {
+        ...input.controlPlane,
+        activeDeployment: {
+          ...input.controlPlane.activeDeployment,
+          versions: [null]
+        }
+      }
+    } as unknown as EndpointEvidenceInput;
+    await expect(evaluator.evaluate(malformed)).resolves.toMatchObject({
+      status: "endpoint_unknown",
+      failureCode: "CONTROL_PLANE_MALFORMED"
+    });
+  });
+
+  it("fails closed when artifact version evidence is not an array", async () => {
+    const input = await fixtures();
+    input.expected.expectedArtifactDigest = "a".repeat(64);
+    const malformed = {
+      ...input,
+      controlPlane: { ...input.controlPlane, versions: {} }
+    } as unknown as EndpointEvidenceInput;
+    await expect(evaluator.evaluate(malformed)).resolves.toMatchObject({
+      status: "endpoint_unhealthy",
+      failureCode: "ARTIFACT_MISMATCH"
+    });
+  });
+
   it("fingerprints the complete endpoint tuple", async () => {
     const original = await endpointDestinationFingerprint(expected.endpoint);
     const changed = await endpointDestinationFingerprint({
