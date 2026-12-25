@@ -327,7 +327,7 @@ describe("commerce credential intent D1 store", () => {
 
   if (!intentKeys) throw new Error("test_intent_keyring_invalid");
 
-  async function prepareJob(prefix: string) {
+  async function prepareJob(prefix: string, leaseMs = 30_000) {
     const { db, eventId, userId } = await createPaidOrder(prefix);
     const intakeNow = Date.now() + 100;
     const intake = await intakeNextCommerceProvisioningEvent(db, {
@@ -383,7 +383,7 @@ describe("commerce credential intent D1 store", () => {
 
     const claimed = await claimNextCommerceProvisioningJob(db, {
       now: now + 1,
-      leaseMs: 30_000,
+      leaseMs,
       jobId
     });
     if (claimed.status !== "claimed") throw new Error("test_intent_job_not_claimed");
@@ -521,7 +521,7 @@ describe("commerce credential intent D1 store", () => {
   });
 
   it("rejects an expired or reclaimed Job lease before credential issuance", async () => {
-    const fixture = await prepareJob("issuance-expired-lease-" + randomUUID());
+    const fixture = await prepareJob("issuance-expired-lease-" + randomUUID(), 1);
     const built = buildVlessCredentialConfig({
       serviceUrl: "https://intent-edge.example.test",
       endpointMetadataJson: fixture.endpointMetadata,
@@ -529,11 +529,7 @@ describe("commerce credential intent D1 store", () => {
     });
     const idempotencyKey = "commerce-job-issuance-" + fixture.jobId;
 
-    await fixture.db.prepare(`
-      UPDATE commerce_provisioning_jobs
-         SET locked_until = ?
-       WHERE id = ? AND lock_token = ?
-    `).bind(Date.now() - 1, fixture.jobId, fixture.lockToken).run();
+    await new Promise(resolve => setTimeout(resolve, 150));
 
     const expired = await issueVlessCredentialForCommerceJob({
       DB: fixture.db, lookupKeys, encryptionKeys: credentialEncryptionKeys
