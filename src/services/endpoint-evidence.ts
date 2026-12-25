@@ -161,8 +161,8 @@ function validExpectedIdentity(expected: unknown): expected is ExpectedWorkerIde
     validId(candidate.accountId) &&
     validId(candidate.scriptName) &&
     validEndpoint(candidate.endpoint) &&
-    (expected.expectedArtifactDigest === undefined ||
-      DIGEST_PATTERN.test(expected.expectedArtifactDigest));
+    (candidate.expectedArtifactDigest === undefined ||
+      DIGEST_PATTERN.test(candidate.expectedArtifactDigest));
 }
 
 function validFreshness(policy: unknown): policy is EvidenceFreshnessPolicy {
