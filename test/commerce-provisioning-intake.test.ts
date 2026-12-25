@@ -9,6 +9,12 @@ import {
   completeCommerceProvisioningJob,
   retryCommerceProvisioningJob
 } from "../src/services/commerce-provisioning-job-runner";
+import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
+import { issueVlessCredential } from "../src/services/active-credential-issuance";
+import { resolveActiveCredentialForCustomerSubscription } from "../src/services/active-credential-resolver";
+import { createCredentialDecryptor, type CredentialCryptoKey } from "../src/services/credential-crypto";
+import { parseCommerceCredentialIntentKeyring, encryptCommerceCredentialIntent, decryptCommerceCredentialIntent } from "../src/services/commerce-credential-intent-crypto";
+import { persistCommerceCredentialIntent, markCommerceCredentialIntentIssued } from "../src/services/commerce-credential-intent-store";
 
 async function createPaidOrder(prefix: string) {
   const db = env.SERVICE_TEST_DB;
