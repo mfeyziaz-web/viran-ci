@@ -185,6 +185,38 @@ describe("idempotent VLESS credential issuance", () => {
     expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
   });
 
+  it("rolls back earlier credential writes if the lease disappears mid-batch", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-midbatch-" + crypto.randomUUID());
+    const lease = await seedCommerceJobLease(fixture, "lease-midbatch-" + crypto.randomUUID());
+    const input = request(fixture);
+    const triggerName = "test_expire_lease_" + crypto.randomUUID().replace(/-/g, "");
+    await env.PRODUCTION_MIGRATION_DB.prepare(`
+      CREATE TRIGGER ${triggerName}
+      AFTER INSERT ON subscription_credentials
+      WHEN NEW.issuance_idempotency_key = '${input.idempotencyKey}'
+      BEGIN
+        UPDATE commerce_provisioning_jobs
+           SET status = 'retry',
+               locked_until = NULL,
+               lock_token = NULL,
+               claimed_at = NULL,
+               available_at = ${NOW + 2},
+               updated_at = ${NOW + 2}
+         WHERE id = '${lease.jobId}';
+      END
+    `).run();
+
+    const result = await issueVlessCredential(ISSUANCE_ENV, input, lease);
+    await env.PRODUCTION_MIGRATION_DB.prepare(`DROP TRIGGER ${triggerName}`).run();
+
+    expect(result).toEqual({ status: "rejected", code: "issuance_conflict" });
+    expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
+    const job = await env.PRODUCTION_MIGRATION_DB.prepare(
+      "SELECT status, lock_token FROM commerce_provisioning_jobs WHERE id = ?"
+    ).bind(lease.jobId).first<{ status: string; lock_token: string | null }>();
+    expect(job).toMatchObject({ status: "processing", lock_token: lease.lockToken });
+  });
+
   it("blocks the non-commerce issuer from bypassing a commerce job lease", async () => {
     const fixture = await seedIssuanceFixture("issue-commerce-bypass-" + crypto.randomUUID());
     await seedCommerceJobLease(fixture, "lease-bypass-" + crypto.randomUUID());
