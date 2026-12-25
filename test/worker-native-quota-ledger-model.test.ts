@@ -449,4 +449,83 @@ describe("Worker-native quota ledger policy model", () => {
       ...GRANT_LEASE
     })).toMatchObject({ ok: false, code: "session_has_unsettled_grant" });
   });
+  it("issues an exact partial grant, replays it idempotently, and settles only actual usage", () => {
+    let state = createQuotaLedger("subscription-partial", 100, EXPIRY);
+    state = openSession(state, "session-partial");
+
+    const first = grant(state, "session-partial", "grant-full", 1, 80);
+    const firstSettlement = settleByteGrant(first.state, {
+      grantId: "grant-full", reportId: "report-full", bytesUp: 40, bytesDown: 37,
+      observedAtMs: NOW + 1_000, settledAtMs: NOW + 2_000
+    });
+    expect(firstSettlement.ok).toBe(true);
+    if (!firstSettlement.ok) return;
+    state = firstSettlement.state;
+
+    const partial = issueByteGrant(state, {
+      sessionId: "session-partial", grantId: "grant-partial", sequence: 2,
+      requestedBytes: 40, nowMs: NOW, ...GRANT_LEASE
+    });
+    expect(partial).toMatchObject({
+      ok: true,
+      value: { requestedBytes: 40, grantedBytes: 23, status: "open" },
+      state: { consumedBytes: 77, reservedBytes: 23 }
+    });
+    if (!partial.ok) return;
+    expect(quotaLedgerInvariantHolds(partial.state)).toBe(true);
+
+    const retry = issueByteGrant(partial.state, {
+      sessionId: "session-partial", grantId: "grant-partial", sequence: 2,
+      requestedBytes: 40, nowMs: NOW, ...GRANT_LEASE
+    });
+    expect(retry).toMatchObject({ ok: true, value: partial.value });
+    if (retry.ok) expect(retry.state).toBe(partial.state);
+    expect(partial.state.reservedBytes).toBe(23);
+
+    const conflict = issueByteGrant(partial.state, {
+      sessionId: "session-partial", grantId: "grant-partial", sequence: 2,
+      requestedBytes: 41, nowMs: NOW, ...GRANT_LEASE
+    });
+    expect(conflict).toMatchObject({ ok: false, code: "grant_id_conflict" });
+    expect(conflict.state).toBe(partial.state);
+
+    const settled = settleByteGrant(partial.state, {
+      grantId: "grant-partial", reportId: "report-partial",
+      bytesUp: 3, bytesDown: 5, observedAtMs: NOW + 3_000, settledAtMs: NOW + 4_000
+    });
+    expect(settled).toMatchObject({
+      ok: true,
+      state: { consumedBytes: 85, reservedBytes: 0 },
+      value: { grantedBytes: 23, reportedBytes: 8, status: "settled" }
+    });
+    if (settled.ok) expect(quotaLedgerInvariantHolds(settled.state)).toBe(true);
+  });
+
+  it("rejects zero availability and corrupt negative accounting without mutation", () => {
+    const initial = createQuotaLedger("subscription-no-capacity", 100, EXPIRY);
+    const sessionState = openSession(initial, "session-no-capacity");
+    const exhausted = { ...sessionState, consumedBytes: 100 };
+    const noGrant = issueByteGrant(exhausted, {
+      sessionId: "session-no-capacity", grantId: "grant-zero", sequence: 1,
+      requestedBytes: 10, nowMs: NOW, ...GRANT_LEASE
+    });
+    expect(noGrant).toMatchObject({ ok: false, code: "quota_exhausted" });
+    expect(noGrant.state).toBe(exhausted);
+    expect(noGrant.state.grants).toEqual({});
+
+    for (const corrupt of [
+      { ...sessionState, reservedBytes: -1 },
+      { ...sessionState, consumedBytes: -1 },
+      { ...sessionState, consumedBytes: 101 }
+    ]) {
+      const rejected = issueByteGrant(corrupt, {
+        sessionId: "session-no-capacity", grantId: "grant-corrupt", sequence: 1,
+        requestedBytes: 10, nowMs: NOW, ...GRANT_LEASE
+      });
+      expect(rejected).toMatchObject({ ok: false, code: "quota_invariant_violation" });
+      expect(rejected.state).toBe(corrupt);
+      expect(rejected.state.grants).toEqual({});
+    }
+  });
+
 });
