@@ -213,6 +213,37 @@ describe("StrictEndpointEvidenceEvaluator", () => {
     expect((await evaluator.evaluate(input)).status).toBe("endpoint_unhealthy");
   });
 
+
+  it("fails closed for missing expected identity", async () => {
+    const input = await fixtures();
+    const malformed = { ...input, expected: undefined } as unknown as EndpointEvidenceInput;
+    await expect(evaluator.evaluate(malformed)).resolves.toMatchObject({
+      status: "endpoint_unknown",
+      failureCode: "CONTROL_PLANE_MALFORMED"
+    });
+  });
+
+  it("fails closed for malformed deployment objects", async () => {
+    const input = await fixtures();
+    const malformed = {
+      ...input,
+      controlPlane: { ...input.controlPlane, activeDeployment: null }
+    } as unknown as EndpointEvidenceInput;
+    await expect(evaluator.evaluate(malformed)).resolves.toMatchObject({
+      status: "endpoint_unknown",
+      failureCode: "CONTROL_PLANE_MALFORMED"
+    });
+  });
+
+  it("fails closed for missing freshness policy", async () => {
+    const input = await fixtures();
+    const malformed = { ...input, freshness: undefined } as unknown as EndpointEvidenceInput;
+    await expect(evaluator.evaluate(malformed)).resolves.toMatchObject({
+      status: "endpoint_unknown",
+      failureCode: "CONTROL_PLANE_MALFORMED"
+    });
+  });
+
   it("fingerprints the complete endpoint tuple", async () => {
     const original = await endpointDestinationFingerprint(expected.endpoint);
     const changed = await endpointDestinationFingerprint({
