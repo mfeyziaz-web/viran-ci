@@ -161,8 +161,8 @@ function validExpectedIdentity(expected: unknown): expected is ExpectedWorkerIde
     validId(candidate.accountId) &&
     validId(candidate.scriptName) &&
     validEndpoint(candidate.endpoint) &&
-    (candidate.expectedArtifactDigest === undefined ||
-      DIGEST_PATTERN.test(candidate.expectedArtifactDigest));
+    (expected.expectedArtifactDigest === undefined ||
+      DIGEST_PATTERN.test(expected.expectedArtifactDigest));
 }
 
 function validFreshness(policy: unknown): policy is EvidenceFreshnessPolicy {
@@ -302,10 +302,12 @@ export class StrictEndpointEvidenceEvaluator implements EndpointEvidenceEvaluato
       return decision("endpoint_unhealthy", activeVersions, "REVISION_MISMATCH", controlPlane, probe);
     }
 
-    if (candidate.expectedArtifactDigest !== undefined) {
+    if (expected.expectedArtifactDigest !== undefined) {
       const version = controlPlane.versions?.find(item => item.versionId === activeVersion.versionId);
-      if (!version?.metadataArtifactDigest ||
-          version.metadataArtifactDigest.toLowerCase() !== candidate.expectedArtifactDigest.toLowerCase()) {
+      const normalizeDigest = (value: string) => value.toLowerCase().replace(/^sha256:/, "");
+      if (!version || typeof version.metadataArtifactDigest !== "string" ||
+          !DIGEST_PATTERN.test(version.metadataArtifactDigest) ||
+          normalizeDigest(version.metadataArtifactDigest) !== normalizeDigest(expected.expectedArtifactDigest)) {
         return decision("endpoint_unhealthy", activeVersions, "ARTIFACT_MISMATCH", controlPlane, probe);
       }
     }
@@ -327,7 +329,7 @@ export class StrictEndpointEvidenceEvaluator implements EndpointEvidenceEvaluato
       expected.scriptName,
       controlPlane.activeDeployment.deploymentId,
       activeVersion.versionId,
-      candidate.expectedArtifactDigest ?? "",
+      expected.expectedArtifactDigest ?? "",
       expectedFingerprint
     ].join("\\0"));
 
