@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
 import {
   issueVlessCredential,
+  issueNonCommerceVlessCredential,
   type CredentialIssuanceEnv,
+  type CredentialIssuanceLease,
   type IssueVlessCredentialInput
 } from "../src/services/active-credential-issuance";
 import {
@@ -38,6 +40,8 @@ interface Fixture {
   accountId: string;
   workerId: string;
   assignmentId: string;
+  orderId: string;
+  orderItemId: string;
 }
 
 async function seedIssuanceFixture(prefix: string): Promise<Fixture> {
@@ -71,8 +75,41 @@ async function seedIssuanceFixture(prefix: string): Promise<Fixture> {
     subscriptionId: ids.subscriptionId,
     accountId: ids.accountId,
     workerId: ids.workerId,
-    assignmentId: ids.assignmentId
+    assignmentId: ids.assignmentId,
+    orderId: ids.orderId,
+    orderItemId: ids.orderItemId
   };
+}
+
+async function seedCommerceJobLease(
+  fixture: Fixture,
+  prefix: string,
+  lockToken = "lease-token-" + crypto.randomUUID(),
+  lockedUntil = NOW + 60_000
+): Promise<CredentialIssuanceLease> {
+  const db = env.PRODUCTION_MIGRATION_DB;
+  const eventId = prefix + "-outbox";
+  const jobId = prefix + "-job";
+  await db.batch([
+    db.prepare(`
+      INSERT INTO outbox_events (
+        id, event_type, aggregate_type, aggregate_id, idempotency_key,
+        payload_json, status, attempt_count, available_at, created_at
+      ) VALUES (?, 'subscription.provision.requested', 'order', ?, ?, '{}',
+                'pending', 0, ?, ?)
+    `).bind(eventId, fixture.orderId, prefix + "-event-key", NOW, NOW),
+    db.prepare(`
+      INSERT INTO commerce_provisioning_jobs (
+        id, order_id, order_item_id, subscription_id, outbox_event_id,
+        idempotency_key, status, attempt_count, available_at, locked_until,
+        lock_token, claimed_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'processing', 1, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      jobId, fixture.orderId, fixture.orderItemId, fixture.subscriptionId,
+      eventId, prefix + "-job-key", NOW, lockedUntil, lockToken, NOW, NOW, NOW
+    )
+  ]);
+  return { jobId, lockToken };
 }
 
 function request(
@@ -105,6 +142,89 @@ async function credentialRows(subscriptionId: string) {
 }
 
 describe("idempotent VLESS credential issuance", () => {
+  it("requires a live database-verified commerce lease for new issuance", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-lease-" + crypto.randomUUID());
+    const lease = await seedCommerceJobLease(fixture, "lease-valid-" + crypto.randomUUID());
+    const result = await issueVlessCredential(ISSUANCE_ENV, request(fixture), lease);
+    expect(result).toMatchObject({
+      status: "issued",
+      subscriptionId: fixture.subscriptionId,
+      assignmentId: fixture.assignmentId,
+      workerId: fixture.workerId
+    });
+  });
+
+  it("rejects an expired commerce lease without writing a credential", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-expired-" + crypto.randomUUID());
+    const lease = await seedCommerceJobLease(
+      fixture, "lease-expired-" + crypto.randomUUID(), undefined, 1
+    );
+    const result = await issueVlessCredential(ISSUANCE_ENV, request(fixture), lease);
+    expect(result).toEqual({ status: "rejected", code: "lease_lost" });
+    expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
+  });
+
+  it("rejects a stale token after a job lease is reclaimed", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-reclaimed-" + crypto.randomUUID());
+    const oldLease = await seedCommerceJobLease(
+      fixture, "lease-reclaimed-" + crypto.randomUUID(), "old-lock-token-123456", 1
+    );
+    await env.PRODUCTION_MIGRATION_DB.prepare(`
+      UPDATE commerce_provisioning_jobs
+         SET attempt_count = attempt_count + 1,
+             lock_token = ?,
+             locked_until = ?,
+             claimed_at = ?,
+             updated_at = ?
+       WHERE id = ?
+    `).bind(
+      "new-lock-token-123456", NOW + 90_000, NOW + 1, NOW + 1, oldLease.jobId
+    ).run();
+    const result = await issueVlessCredential(ISSUANCE_ENV, request(fixture), oldLease);
+    expect(result).toEqual({ status: "rejected", code: "lease_lost" });
+    expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
+  });
+
+  it("rolls back earlier credential writes if the lease disappears mid-batch", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-midbatch-" + crypto.randomUUID());
+    const lease = await seedCommerceJobLease(fixture, "lease-midbatch-" + crypto.randomUUID());
+    const input = request(fixture);
+    const triggerName = "test_expire_lease_" + crypto.randomUUID().replace(/-/g, "");
+    await env.PRODUCTION_MIGRATION_DB.prepare(`
+      CREATE TRIGGER ${triggerName}
+      AFTER INSERT ON subscription_credentials
+      WHEN NEW.issuance_idempotency_key = '${input.idempotencyKey}'
+      BEGIN
+        UPDATE commerce_provisioning_jobs
+           SET status = 'retry',
+               locked_until = NULL,
+               lock_token = NULL,
+               claimed_at = NULL,
+               available_at = ${NOW + 2},
+               updated_at = ${NOW + 2}
+         WHERE id = '${lease.jobId}';
+      END
+    `).run();
+
+    const result = await issueVlessCredential(ISSUANCE_ENV, input, lease);
+    await env.PRODUCTION_MIGRATION_DB.prepare(`DROP TRIGGER ${triggerName}`).run();
+
+    expect(result).toEqual({ status: "rejected", code: "issuance_conflict" });
+    expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
+    const job = await env.PRODUCTION_MIGRATION_DB.prepare(
+      "SELECT status, lock_token FROM commerce_provisioning_jobs WHERE id = ?"
+    ).bind(lease.jobId).first<{ status: string; lock_token: string | null }>();
+    expect(job).toMatchObject({ status: "processing", lock_token: lease.lockToken });
+  });
+
+  it("blocks the non-commerce issuer from bypassing a commerce job lease", async () => {
+    const fixture = await seedIssuanceFixture("issue-commerce-bypass-" + crypto.randomUUID());
+    await seedCommerceJobLease(fixture, "lease-bypass-" + crypto.randomUUID());
+    const result = await issueNonCommerceVlessCredential(ISSUANCE_ENV, request(fixture));
+    expect(result).toEqual({ status: "rejected", code: "lease_lost" });
+    expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
+  });
+
   it("integrates the config builder with the D1 issuer and ownership resolver", async () => {
     const fixture = await seedIssuanceFixture("builder-issuer-" + crypto.randomUUID());
     const endpointMetadataJson = JSON.stringify({
@@ -125,7 +245,7 @@ describe("idempotent VLESS credential issuance", () => {
       configText: built.configText
     });
 
-    const issued = await issueVlessCredential(ISSUANCE_ENV, input);
+    const issued = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
     expect(issued).toMatchObject({
       status: "issued",
       subscriptionId: fixture.subscriptionId,
@@ -157,7 +277,7 @@ describe("idempotent VLESS credential issuance", () => {
   it("encrypts config and atomically persists the credential and lookup digest", async () => {
     const fixture = await seedIssuanceFixture("issue-success-" + crypto.randomUUID());
     const input = request(fixture);
-    const result = await issueVlessCredential(ISSUANCE_ENV, input);
+    const result = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
 
     expect(result).toMatchObject({
       status: "issued",
@@ -202,8 +322,8 @@ describe("idempotent VLESS credential issuance", () => {
   it("returns the original result for an exact idempotent retry", async () => {
     const fixture = await seedIssuanceFixture("issue-retry-" + crypto.randomUUID());
     const input = request(fixture);
-    const first = await issueVlessCredential(ISSUANCE_ENV, input);
-    const second = await issueVlessCredential(ISSUANCE_ENV, input);
+    const first = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
+    const second = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
 
     expect(first).toMatchObject({ status: "issued" });
     expect(second).toMatchObject({
@@ -217,8 +337,8 @@ describe("idempotent VLESS credential issuance", () => {
   it("rejects reuse of an idempotency key with changed request content", async () => {
     const fixture = await seedIssuanceFixture("issue-conflict-" + crypto.randomUUID());
     const input = request(fixture);
-    const first = await issueVlessCredential(ISSUANCE_ENV, input);
-    const changed = await issueVlessCredential(ISSUANCE_ENV, {
+    const first = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
+    const changed = await issueNonCommerceVlessCredential(ISSUANCE_ENV, {
       ...input,
       configText: input.configText + "&altered=1"
     });
@@ -231,8 +351,8 @@ describe("idempotent VLESS credential issuance", () => {
   it("does not rotate an existing credential for an unchanged assignment", async () => {
     const fixture = await seedIssuanceFixture("issue-same-assignment-" + crypto.randomUUID());
     const input = request(fixture);
-    const first = await issueVlessCredential(ISSUANCE_ENV, input);
-    const retryWithNewIdempotencyKey = await issueVlessCredential(ISSUANCE_ENV, {
+    const first = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
+    const retryWithNewIdempotencyKey = await issueNonCommerceVlessCredential(ISSUANCE_ENV, {
       ...input,
       idempotencyKey: "new-key-" + crypto.randomUUID()
     });
@@ -248,9 +368,9 @@ describe("idempotent VLESS credential issuance", () => {
   it("rejects a changed config on the same assignment instead of silently rotating", async () => {
     const fixture = await seedIssuanceFixture("issue-same-assignment-change-" + crypto.randomUUID());
     const input = request(fixture);
-    await issueVlessCredential(ISSUANCE_ENV, input);
+    await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
     const changedUserId = crypto.randomUUID();
-    const changed = await issueVlessCredential(ISSUANCE_ENV, {
+    const changed = await issueNonCommerceVlessCredential(ISSUANCE_ENV, {
       ...input,
       idempotencyKey: "new-key-" + crypto.randomUUID(),
       vlessUserId: changedUserId,
@@ -264,7 +384,7 @@ describe("idempotent VLESS credential issuance", () => {
   it("rotates the old assignment credential atomically after failover", async () => {
     const fixture = await seedIssuanceFixture("issue-failover-" + crypto.randomUUID());
     const firstInput = request(fixture);
-    const first = await issueVlessCredential(ISSUANCE_ENV, firstInput);
+    const first = await issueNonCommerceVlessCredential(ISSUANCE_ENV, firstInput);
     if (first.status !== "issued") throw new Error("expected_initial_credential");
 
     const nextWorkerId = fixture.workerId + "-next";
@@ -291,7 +411,7 @@ describe("idempotent VLESS credential issuance", () => {
       idempotencyKey: "failover-key-" + crypto.randomUUID(),
       requestedAt: NOW + 3
     };
-    const next = await issueVlessCredential(ISSUANCE_ENV, nextInput);
+    const next = await issueNonCommerceVlessCredential(ISSUANCE_ENV, nextInput);
     expect(next).toMatchObject({
       status: "issued",
       assignmentId: nextAssignmentId,
@@ -316,7 +436,7 @@ describe("idempotent VLESS credential issuance", () => {
       vlessUserId: wrongHostUserId,
       configText: `vless://${wrongHostUserId}@wrong.example.test:443?security=tls&type=ws`
     });
-    const result = await issueVlessCredential(ISSUANCE_ENV, input);
+    const result = await issueNonCommerceVlessCredential(ISSUANCE_ENV, input);
 
     expect(result).toEqual({ status: "rejected", code: "invalid_vless_config" });
     expect((await credentialRows(fixture.subscriptionId)).results).toHaveLength(0);
@@ -327,7 +447,7 @@ describe("idempotent VLESS credential issuance", () => {
     await env.PRODUCTION_MIGRATION_DB.prepare(
       "UPDATE subscriptions SET expires_at=? WHERE id=?"
     ).bind(NOW + 2, fixture.subscriptionId).run();
-    const result = await issueVlessCredential(ISSUANCE_ENV, {
+    const result = await issueNonCommerceVlessCredential(ISSUANCE_ENV, {
       ...request(fixture),
       requestedAt: NOW + 3
     });
@@ -343,8 +463,8 @@ describe("idempotent VLESS credential issuance", () => {
     const fixture = await seedIssuanceFixture("issue-concurrent-" + crypto.randomUUID());
     const input = request(fixture);
     const [left, right] = await Promise.all([
-      issueVlessCredential(ISSUANCE_ENV, input),
-      issueVlessCredential(ISSUANCE_ENV, input)
+      issueNonCommerceVlessCredential(ISSUANCE_ENV, input),
+      issueNonCommerceVlessCredential(ISSUANCE_ENV, input)
     ]);
 
     expect([left.status, right.status].sort()).toEqual(["already_issued", "issued"]);
