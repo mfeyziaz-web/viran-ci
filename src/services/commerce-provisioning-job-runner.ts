@@ -122,6 +122,7 @@ export async function completeCommerceProvisioningJob(
            locked_until = NULL, lock_token = NULL, claimed_at = NULL,
            updated_at = ?, last_error_code = NULL
      WHERE id = ? AND status = 'processing' AND lock_token = ?
+       AND locked_until > ?
        AND EXISTS (
          SELECT 1
            FROM subscriptions s
@@ -136,14 +137,15 @@ export async function completeCommerceProvisioningJob(
             AND s.status = 'active'
             AND s.starts_at IS NOT NULL AND s.expires_at > ?
        )
-  `).bind(input.now, input.now, input.jobId, input.lockToken, input.now).run();
+  `).bind(input.now, input.now, input.jobId, input.lockToken, input.now, input.now).run();
 
   if ((result.meta.changes ?? 0) === 1) return { status: "completed", jobId: input.jobId };
 
   const stillOwned = await db.prepare(`
     SELECT 1 AS owned FROM commerce_provisioning_jobs
      WHERE id = ? AND status = 'processing' AND lock_token = ?
-  `).bind(input.jobId, input.lockToken).first<{ owned: number }>();
+       AND locked_until > ?
+  `).bind(input.jobId, input.lockToken, input.now).first<{ owned: number }>();
   return stillOwned
     ? { status: "not_ready", jobId: input.jobId }
     : { status: "lease_lost", jobId: input.jobId };
@@ -180,7 +182,8 @@ export async function retryCommerceProvisioningJob(
   const current = await db.prepare(`
     SELECT attempt_count AS attemptCount FROM commerce_provisioning_jobs
      WHERE id = ? AND status = 'processing' AND lock_token = ?
-  `).bind(input.jobId, input.lockToken).first<{ attemptCount: number }>();
+       AND locked_until > ?
+  `).bind(input.jobId, input.lockToken, input.now).first<{ attemptCount: number }>();
   if (!current) return { status: "lease_lost", jobId: input.jobId };
 
   const dead = current.attemptCount >= maxAttempts;
@@ -191,10 +194,11 @@ export async function retryCommerceProvisioningJob(
            lock_token = NULL, claimed_at = NULL, updated_at = ?,
            last_error_code = ?
      WHERE id = ? AND status = 'processing' AND lock_token = ?
+       AND locked_until > ?
        AND attempt_count = ?
   `).bind(
     dead ? "dead" : "retry", availableAt, input.now, input.errorCode,
-    input.jobId, input.lockToken, current.attemptCount
+    input.jobId, input.lockToken, input.now, current.attemptCount
   ).run();
 
   if ((result.meta.changes ?? 0) !== 1) return { status: "lease_lost", jobId: input.jobId };
