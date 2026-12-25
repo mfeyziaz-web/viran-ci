@@ -245,6 +245,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge
     });
@@ -263,6 +264,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       resolver: {
         async resolve4() { return [HOST]; },
@@ -286,6 +288,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: s.connectTcp,
       createBridge: s.createBridge,
       now: () => NOW + 1
@@ -313,6 +316,7 @@ describe("D3-C prepared socket and admission composition", () => {
       admission: s.input,
       coordinator: s.coordinator,
       quotaLedger: s.ledger,
+      ensureQuotaLedger: s.ensureQuotaLedger,
       connectTcp: failingConnect,
       createBridge: s.createBridge
     });
