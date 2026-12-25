@@ -48,7 +48,7 @@ function decodeBase64Url(value: string): Uint8Array | null {
 function encodeBase64Url(value: Uint8Array): string {
   let binary = "";
   for (const byte of value) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 function toArrayBuffer(value: Uint8Array): ArrayBuffer {
@@ -168,7 +168,8 @@ export async function decryptCommerceCredentialIntent(
   encrypted: EncryptedCommerceCredentialIntent,
   keys: readonly CommerceCredentialIntentKey[]
 ): Promise<CommerceCredentialIntentPayload | null> {
-  if (!encrypted || typeof encrypted.ciphertext !== "string" ||\n      !validIdentity(identity) || !Number.isSafeInteger(encrypted.keyVersion) ||
+  if (!encrypted || typeof encrypted.ciphertext !== "string" ||
+      !validIdentity(identity) || !Number.isSafeInteger(encrypted.keyVersion) ||
       encrypted.keyVersion <= 0 || keys.length === 0 || keys.length > MAX_KEYRING_ENTRIES ||
       keys.filter(key => key.status === "active").length !== 1) return null;
   const keyEntry = keys.find(key => key.version === encrypted.keyVersion);
