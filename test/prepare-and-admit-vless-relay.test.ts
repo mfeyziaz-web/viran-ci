@@ -202,8 +202,17 @@ function setup(input = admissionRequest()) {
     }, socket);
     return bridge;
   };
+  const ensureQuotaLedger = async (nowMs: number) => {
+    events.push("ledger.provision");
+    expect(nowMs).toBe(input.nowMs);
+    return {
+      status: "provisioned" as const,
+      subscriptionId: input.subscriptionId,
+      ledgerKey: `subscription:${input.subscriptionId}`
+    };
+  };
   return {
-    input, events, coordinator, ledger, connectTcp, createBridge,
+    input, events, coordinator, ledger, connectTcp, createBridge, ensureQuotaLedger,
     get bridge() { return bridge; }
   };
 }
