@@ -1,39 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { decryptCredentialPayload } from "../src/services/credential-crypto";
-import { computeCredentialLookupHash } from "../src/services/active-credential-resolver";
-import { prepareVlessCredential } from "../src/services/vless-credential-issuance";
-
-const lookupSecret = "credential-lookup-secret-material-with-at-least-32-bytes";
-
-function keyrings() {
-  const bytes = new Uint8Array(32).fill(73);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  const encryption = btoa(binary)
-    .replaceAll("=", "")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_");
-  return {
-    encryptionKeys: [{
-      version: 3,
-      secretBase64Url: encryption,
-      status: "active" as const
-    }],
-    lookupKeys: [{
-      version: 7,
-      secret: lookupSecret,
-      status: "active" as const
-    }]
-  };
-}
+import { buildVlessCredentialConfig } from "../src/services/vless-credential-issuance";
 
 function input() {
   return {
-    credentialId: "cred_test_001",
-    credentialVersion: 1,
-    subscriptionId: "sub_test_001",
-    assignmentId: "assignment_test_001",
-    workerId: "worker_test_001",
     serviceUrl: "https://edge.example.com",
     endpointMetadataJson: JSON.stringify({
       schemaVersion: 1,
@@ -45,21 +14,18 @@ function input() {
       webSocketHost: "host.example.com",
       endpointRevision: "rev-2026-01"
     }),
-    displayName: "Customer One",
-    ...keyrings()
+    displayName: "Customer One"
   };
 }
 
-describe("prepareVlessCredential", () => {
-  it("creates an endpoint-bound config, encrypted envelope and keyed lookup digest", async () => {
-    const prepared = await prepareVlessCredential(input());
-    const url = new URL(prepared.configText);
+describe("buildVlessCredentialConfig", () => {
+  it("builds an endpoint-bound VLESS/WS/TLS config using the customer display name", () => {
+    const built = buildVlessCredentialConfig(input());
+    const url = new URL(built.configText);
 
-    expect(prepared.credentialId).toBe("cred_test_001");
-    expect(prepared.credentialKeyVersion).toBe(3);
-    expect(prepared.lookupKeyVersion).toBe(7);
-    expect(prepared.endpointRevision).toBe("rev-2026-01");
+    expect(built.endpointRevision).toBe("rev-2026-01");
     expect(url.protocol).toBe("vless:");
+    expect(url.username).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     expect(url.hostname).toBe("edge.example.com");
     expect(url.port).toBe("443");
     expect(url.searchParams.get("security")).toBe("tls");
@@ -68,42 +34,23 @@ describe("prepareVlessCredential", () => {
     expect(url.searchParams.get("sni")).toBe("tls.example.com");
     expect(url.searchParams.get("host")).toBe("host.example.com");
     expect(decodeURIComponent(url.hash.slice(1))).toBe("Customer One");
-    expect(prepared.configText).not.toContain("cloudflare");
-    expect(prepared.configText).not.toContain("account");
-
-    const plaintext = await decryptCredentialPayload(
-      prepared.credentialCiphertext,
-      prepared.credentialKeyVersion,
-      {
-        credentialId: prepared.credentialId,
-        credentialVersion: prepared.credentialVersion
-      },
-      input().encryptionKeys
-    );
-    expect(plaintext).not.toBeNull();
-    const envelope = JSON.parse(plaintext!) as Record<string, unknown>;
-    expect(envelope).toEqual({
-      schemaVersion: 1,
-      credentialUserId: prepared.credentialUserId,
-      configText: prepared.configText
-    });
-    await expect(computeCredentialLookupHash(
-      prepared.credentialUserId,
-      lookupSecret
-    )).resolves.toBe(prepared.lookupHash);
+    expect(built.configText).not.toContain("cloudflare");
+    expect(built.configText).not.toContain("account");
+    expect(Object.keys(built).sort()).toEqual([
+      "configText",
+      "credentialUserId",
+      "endpointRevision"
+    ]);
   });
 
-  it("does not reuse a VLESS UUID across independent preparations", async () => {
-    const first = await prepareVlessCredential(input());
-    const second = await prepareVlessCredential({
-      ...input(),
-      credentialId: "cred_test_002"
-    });
+  it("does not reuse a VLESS UUID across independent preparations", () => {
+    const first = buildVlessCredentialConfig(input());
+    const second = buildVlessCredentialConfig(input());
     expect(first.credentialUserId).not.toBe(second.credentialUserId);
   });
 
-  it("rejects endpoint metadata that is not bound to the Worker service URL", async () => {
-    await expect(prepareVlessCredential({
+  it("rejects endpoint metadata that is not bound to the Worker service URL", () => {
+    expect(() => buildVlessCredentialConfig({
       ...input(),
       endpointMetadataJson: JSON.stringify({
         schemaVersion: 1,
@@ -113,28 +60,28 @@ describe("prepareVlessCredential", () => {
         webSocketPath: "/vless",
         endpointRevision: "rev-1"
       })
-    })).rejects.toThrow("vless_endpoint_metadata_invalid");
+    })).toThrow("vless_endpoint_metadata_invalid");
   });
 
-  it("rejects malformed metadata JSON without exposing parser errors", async () => {
-    await expect(prepareVlessCredential({
+  it("rejects malformed metadata JSON without exposing parser errors", () => {
+    expect(() => buildVlessCredentialConfig({
       ...input(),
       endpointMetadataJson: "{"
-    })).rejects.toThrow("vless_endpoint_metadata_invalid");
+    })).toThrow("vless_endpoint_metadata_invalid");
   });
 
-  it("rejects invalid identity, display name and lookup keyring", async () => {
-    await expect(prepareVlessCredential({
+  it("rejects invalid service URL, display name and oversized metadata", () => {
+    expect(() => buildVlessCredentialConfig({
       ...input(),
-      assignmentId: ""
-    })).rejects.toThrow("invalid_vless_credential_issuance_input");
-    await expect(prepareVlessCredential({
+      serviceUrl: ""
+    })).toThrow("invalid_vless_credential_config_input");
+    expect(() => buildVlessCredentialConfig({
       ...input(),
       displayName: " customer "
-    })).rejects.toThrow("invalid_vless_credential_issuance_input");
-    await expect(prepareVlessCredential({
+    })).toThrow("invalid_vless_credential_config_input");
+    expect(() => buildVlessCredentialConfig({
       ...input(),
-      lookupKeys: []
-    })).rejects.toThrow("credential_lookup_keyring_invalid");
+      endpointMetadataJson: "x".repeat(16 * 1024 + 1)
+    })).toThrow("invalid_vless_credential_config_input");
   });
 });
