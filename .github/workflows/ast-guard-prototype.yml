@@ -43,3 +43,7 @@ jobs:
         run: node experiments/ast-guard-prototype/sql-audit-fixtures.mjs
       - name: Run bounded static SQL evaluator fixtures
         run: node experiments/ast-guard-prototype/static-sql-fixtures.mjs
+      - name: Run D1 batch statement-flow audit
+        run: node experiments/ast-guard-prototype/batch-flow-audit.mjs
+      - name: Run D1 batch statement-flow fixtures
+        run: node experiments/ast-guard-prototype/batch-flow-fixtures.mjs
