@@ -1098,3 +1098,64 @@ Stage 0 همچنان **partial / incomplete** است. مرحلهٔ بعدی تک
 Manifest باید از خروجی واقعی همان زنجیرهٔ Migration در محیط محلی تست تولید و بازبینی شود؛ نباید نام یا SQL مورد انتظار را حدس زد یا صرفاً از روی فایل‌های Migration به‌عنوان catalog نهایی فرض کرد. تا زمان تولید و مقایسهٔ چنین manifestای، این آیتم باز می‌ماند.
 
 **مرز ایمنی:** این بخش فقط ثبت شواهد و قرارداد طراحی است. هیچ Migration، DDL، تست اجرایی، binding، منبع Cloudflare یا دیتابیس Production تغییر نکرده است.
+
+
+## 35. بازبینی تکمیلی مسیرهای Provisioning و مرزهای فراخوانی (2026-12-26)
+
+### 35.1 نتیجهٔ CI سند آزمون یکپارچه
+
+برای Commit `a58a2bb26ce16109f4d387e3c2a55731410ff57d`، هر سه Check الزامی موفق شدند:
+- SQLite schema and accounting tests: success
+- Worker typecheck and runtime tests: success
+- All required CI checks: success
+
+این نتیجه فقط اعتبارسنجی مخزن و تست‌های فعلی است؛ چون سند جدید صرفاً طراحی آزمون است، موفقیت CI به معنی اجرای آزمون‌های Gate نیست. هیچ Gate runtime در این Commit اضافه نشده است.
+
+### 35.2 مرز واقعی Worker entrypoint
+
+بازخوانی مستقیم `src/index.ts` در شاخهٔ ممیزی نشان می‌دهد:
+- Exportهای Durable Object همچنان `QuotaLedgerDO`، `ProvisionerReplayDO` و `ConnectionCoordinatorDO` هستند؛ Admission Gate export یا binding در این فایل دیده نمی‌شود.
+- Fetch routeهای مشاهده‌شده شامل Telegram webhook، مسیر gated مربوط به Data Plane key challenge و health هستند؛ route مربوط به Admission Gate یا VLESS Relay در این entrypoint دیده نمی‌شود.
+- Scheduled handler فقط Quota Outbox، اعلان Failover و Worker infrastructure reconciliation را dispatch می‌کند.
+- هیچ dispatch مربوط به Commerce Provisioning Job Runner، Subscription activation، expiry، cancellation یا Worker health monitor/status writer در این handler مشاهده نشد.
+
+این یافته دربارهٔ entrypoint فعلی است؛ invocation خارجی، دستی یا deployment خارج از مسیر بررسی‌شده را رد نمی‌کند.
+
+### 35.3 Job Runner چه کاری انجام می‌دهد و چه کاری انجام نمی‌دهد
+
+بازخوانی مستقیم `src/services/commerce-provisioning-job-runner.ts`:
+- `claimNextCommerceProvisioningJob` فقط job را با lease و lock token claim می‌کند و tuple Subscription/Order/Order Item را می‌خواند.
+- `completeCommerceProvisioningJob` فقط زمانی job را completed می‌کند که Subscription از قبل active، Assignment از قبل active و Credential متناظر از قبل active باشد و زمان/lease نیز معتبر باشد.
+- `retryCommerceProvisioningJob` فقط lease جاری را برای retry یا dead-letter آزاد می‌کند.
+- در خود این ماژول، عملیات تخصیص Worker، فعال‌سازی Subscription/Assignment یا صدور Credential فراخوانی نمی‌شود؛ completion یک بررسی پسینی است، نه provisioning/activation writer.
+
+بازخوانی مستقیم `commerce-provisioning-intake.ts` نیز با قرارداد مستند قبلی سازگار است: intake، Subscription در حالت `pending_provision` و job پایدار ایجاد می‌کند؛ تخصیص Worker، Credential issuance، Telegram delivery یا Cloudflare API call در این تابع انجام نمی‌شود.
+
+### 35.4 وضعیت callerهای نهایی
+
+در محدودهٔ Source و entrypoint بازبینی‌شده، caller تولیدی/dispatch قابل‌اثباتی برای اجرای Commerce Provisioning Job Runner و سپس فعال‌سازی نهایی Subscription پیدا نشد. بنابراین این موارد همچنان **unresolved** هستند:
+- چه کسی job را claim و اجرا می‌کند؛
+- چه callerای Worker allocation و Assignment activation را انجام می‌دهد؛
+- چه callerای Credential issuance را به provisioning job متصل می‌کند؛
+- چه مسیر guarded نهایی Subscription را از `pending_provision` به `active` می‌برد؛
+- health status نویسندهٔ نهایی Worker کجاست؛
+- cancellation، expiry و reactivation از کدام ورودی تولیدی فراخوانی می‌شوند.
+
+نبودن نتیجه در جست‌وجوی نمادهای محدود یا نبود dispatch در `src/index.ts` به‌تنهایی اثبات نمی‌کند که هیچ invocation خارجی/پویا وجود ندارد. این گزارش صرفاً می‌گوید caller در مسیرهای بازبینی‌شده هنوز source-proven نشده است.
+
+### 35.5 اثر بر آمادگی Stage 0
+
+| مورد | نتیجهٔ بازبینی |
+|---|---|
+| CI سند integration-test design | موفق؛ 3/3 required checks |
+| Admission Gate runtime/export/binding | هنوز وجود ندارد/در این شاخه پیاده‌سازی نشده |
+| Commerce intake | ایجاد pending Subscription و job؛ نه activation |
+| Commerce job runner | claim/retry/complete بر اساس tuple فعال از قبل موجود؛ نه provisioner |
+| Job runner scheduled dispatch در entrypoint | مشاهده نشد |
+| نهایی‌سازی Subscription activation | unresolved |
+| Worker health writer/caller | unresolved |
+| cancellation/expiry/reactivation caller | unresolved |
+
+**نتیجه:** Stage 0 همچنان partial/incomplete است. پیش از هر implementation باید caller واقعی و orchestration مالک هر lifecycle transition مشخص شود؛ ساخت scheduler یا فرض کردن job runner به‌عنوان provisioner، بدون تصمیم و شواهد بیشتر، مجاز یا مستند نیست.
+
+**مرز ایمنی:** این پاس فقط بازخوانی Source و مستندسازی است. هیچ runtime، تست اجرایی، SQL/DDL، Migration، binding، route، secret، scheduler، Cloudflare resource یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
