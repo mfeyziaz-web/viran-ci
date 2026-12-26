@@ -219,3 +219,57 @@ A further targeted read-only pass inspected the payment/deposit services, order 
 These checks strengthen the negative entrypoint evidence but do not prove that the exported services have no caller anywhere: internal/manual invocation, an uninspected helper, an external caller, or dynamic dispatch remains possible. The exact commerce final-activation caller, Credential issuance caller, and failover decision caller are still unresolved. The source-wide caller scan and test/fixture writer scan are not declared complete.
 
 **Checklist:** payment/order and Credential-intent boundaries received an additional targeted pass. Stage 0 remains partial; no runtime or infrastructure implementation is authorized by this audit.
+
+
+## 13. Follow-up trace — terminal Worker health and quota-exhaustion authority (2026-12-26)
+
+### 13.1 Worker terminal-health writer: exact trigger behavior
+
+The final migration-chain definition inspected in `migrations/0001_initial_schema.sql` is:
+
+- `trg_worker_terminal_health_fails_assignments` fires **AFTER UPDATE OF workers.status** when the status changes to `unhealthy`, `disabled`, or `deleted`.
+- In the same SQLite statement/transaction, it updates every Assignment for that Worker in `provisioning`, `active`, or `draining` to `failed`, stamps `ended_at`, and writes a reason-specific failure code/detail.
+- `suspected` and `degraded` are explicitly non-terminal in the trigger comment and do not activate this trigger.
+- The trigger is not a per-Subscription Gate barrier and has no fan-out progress record, Gate ticket resolution, or DO terminal evidence. It therefore remains the confirmed highest-priority bypass. A Worker health mutation can cascade to many Subscriptions inside D1 without first closing each Subscription Gate.
+
+The targeted source inspection of Worker provisioning, resource reconciliation, deployment, deployment reconciliation, version upload and version reconciliation found `UPDATE workers` statements in those services, but the inspected paths were infrastructure/deployment/version metadata writes. The exact health-status mutation caller is **not yet source-proven**. This distinction must remain explicit: the SQL trigger is proven; the application service that changes `workers.status` has not been located exhaustively.
+
+### 13.2 Quota exhaustion: two distinct accounting/reporting modes
+
+The migration chain and ingestion service establish two distinct report/accounting paths:
+
+1. **Data Plane stream usage**
+   - `ingestDataPlaneUsageReport` validates the signed/report identity and lease window, inserts one `usage_batches` row as `received`, then changes it to `validated` in a D1 batch.
+   - The final active `trg_usage_batch_validation_apply` definition is the replacement in migration 0009 (and later strengthening migrations). For a `data_plane_stream` lease it increments Subscription `used_bytes`, decreases the matching held reservation by the reported bytes, and changes Subscription status to `exhausted` when `used_bytes` reaches `quota_bytes` (for status active/suspended). This status change is a SQL-trigger side effect of the validated usage batch, not a separately invoked application lifecycle service.
+   - The trigger also updates the stream lease's consumed/remaining/reservation accounting. Stream finalization is a different evidence path: `trg_quota_stream_finalization_apply` accepts a final watermark only under its identity, sequence, and pending-batch guards; it releases only that lease's remaining held reservation and finalizes that lease. This finalization is not by itself a general-purpose Gate or Coordinator closure command.
+   - The usage ingestion handler does not itself call an Admission Gate lifecycle handoff. The current schema therefore has a direct accounting-trigger-to-`exhausted` transition without the approved Gate barrier.
+
+2. **Quota Ledger DO final Grant settlement**
+   - The v2 Grant settlement path is defined by the quota settlement triggers and settlement receipt/inbox records. The DO outbox projection updates D1 `quota_leases`; it is not itself the authoritative DO Grant settlement.
+   - Grant settlement updates Subscription used/reserved counters and records settlement evidence. It must not be conflated with stream usage ingestion or stream final watermark release.
+   - The inspected quota projection/dispatcher path does not establish a Gate ticket/barrier or Coordinator terminal release. A settlement-induced quota exhaustion handoff to Admission Gate is not yet source-proven.
+
+**Important boundary:** The approved G6 rule still applies. Subscription admission closure after quota exhaustion must not imply existing-connection Grant settlement, release of unresolved quota reservation, or Coordinator slot release. Those require their own valid terminal evidence.
+
+### 13.3 Credential issuance and commerce orchestration boundaries
+
+- The commerce Credential intent store persists the intent; migration 0054 guards intent identity and requires a matching already-active Credential when an intent transitions to issued. It does not create that Credential.
+- `active-credential-issuance.ts` performs the actual Credential rotation/insert in a D1 batch. For a commerce job lease, its SQL predicates verify the current job lease token before rotation/insert and include a constraint-failing sentinel so a lost lease aborts the whole batch. This is a useful local idempotency/ownership guard, but it is not a Subscription Gate barrier or admission-revision bump.
+- The public Worker entrypoint and Telegram webhook inspected at this SHA do not import the credential issuance service, the commerce job runner, or the failover decision service. Exact internal/manual/external callers remain unproven.
+
+### 13.4 Stage 0 checklist update
+
+Newly source-proven:
+- Exact Worker terminal-health trigger event and affected Assignment statuses.
+- Stream usage validation as the D1 event that can exhaust a Subscription.
+- Stream final-watermark reservation release as a distinct evidence-guarded transition.
+- Credential issuance's D1 lease-token ownership checks and the separate role of the Credential intent record.
+
+Still open:
+- Exhaustive discovery of the application caller that changes `workers.status` to terminal values.
+- Full source-wide call graph for `requestWorkerFailover`, `issueVlessCredential`, commerce activation and credential issuance, including internal/manual/external entrypoints.
+- Exhaustive SQL writer matrix, including all `workers` update target columns and dynamic/helper-generated SQL.
+- Tests/fixtures that directly mutate lifecycle tables or simulate trigger side effects.
+- A complete handoff/recovery matrix for every quota exhaustion cause and every lifecycle writer.
+
+Stage 0 remains **partial**. This section records audit findings only; it does not authorize implementation, migrations, runtime wiring, Cloudflare resources or production activation.
