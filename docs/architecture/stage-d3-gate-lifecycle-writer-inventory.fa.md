@@ -836,3 +836,28 @@ DO settlement و stream finalization باید از این دو خانواده ت
 Stage 0 همچنان **partial / incomplete** است. پیش از هر implementation readiness باید callerهای مفقود مشخص یا صریحاً به‌عنوان قابلیت موجود-نیست ثبت شوند، همهٔ lifecycle writerها و triggerها در یک matrix نهایی با revision/CAS، command identity، fencing، readback، idempotency و unknown-outcome recovery قرار گیرند و تست‌های واقعی Gate barrier اضافه شوند.
 
 این پاس فقط مستندسازی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+## 29. ماتریس نهایی وضعیت‌های Subscription و عملیات غایب در Source (2026-12-26)
+
+با تطبیق توابع exportشدهٔ serviceهای lifecycle با Triggerهای Migration و 93 فایل Source، موارد زیر در محدودهٔ درخت فعلی قابل‌اثبات‌اند:
+
+| تغییر وضعیت/عملیات | وضعیت پیاده‌سازی قابل‌مشاهده | پیامد برای Stage D3 |
+|---|---|---|
+| ایجاد Subscription در `pending_provision` | در commerce provisioning intake وجود دارد | ورودی چرخه مشخص است |
+| `pending_provision → active` | writer نهایی در Source شناسایی نشد | activation caller و ترتیب Gate/revision نامشخص |
+| `active → suspended` | `suspendSubscription` در operator service وجود دارد | پیش از D1 batch به Gate close/ticket drain نیاز دارد |
+| `active/suspended → exhausted` | Trigger نهایی usage stream در Migration 0009 | تغییر authorization-relevant بدون Gate/revision هماهنگ |
+| `active → cancelled` | operator function/writer در 93 فایل Source شناسایی نشد | قابلیت cancellation فعلی در Source اثبات نشده؛ نباید فرض شود آماده است |
+| `active/suspended → expired` | expiry writer/scheduler در Source شناسایی نشد | زمان‌انقضا و Gate lifecycle caller unresolved |
+| `suspended → active` | Migration 0004 Guard و پیش‌شرط tuple آماده را تعریف می‌کند؛ caller تولیدی در Source شناسایی نشد | Guard دیتابیس به‌تنهایی مسیر reactivation/Gate orchestration نیست |
+| Worker health → terminal | Trigger در Migration 0001 اثر را تعریف می‌کند؛ Source writer/caller شناسایی نشد | G5 orchestration هنوز فاقد caller قابل‌ردیابی است |
+| Assignment failover | `requestWorkerFailover` در Source وجود دارد | Gate barrier per Subscription قبل از transition لازم است |
+| Assignment terminal → capacity release | Trigger در Migration 0001 زنجیرهٔ release را اجرا می‌کند | باید پس از barrier و terminal evidence معتبر باقی بماند |
+
+### تفسیر
+
+این جدول بین «وضعیت مجاز در CHECK/transition guard»، «اثر خودکار Trigger»، و «وجود caller اجرایی در Source» فرق می‌گذارد. اینکه Schema وضعیت `cancelled` یا `expired` را می‌شناسد، اثبات نمی‌کند عملیات کاربری/زمان‌بندی آن پیاده‌سازی شده است. همین‌طور شرط‌های `active` در queryهای read-side یا test fixtureهایی که tuple فعال می‌سازند، اثبات activation writer نیستند.
+
+برای ادامهٔ Stage D3، ابتدا باید تصمیم معماری/محصولی دربارهٔ عملیات غایب (activation، cancellation، expiry، reactivation و health ingestion) از روی نیاز واقعی پروژه گرفته شود؛ سپس callerهای مصوب باید به Gate protocol متصل شوند. این سند هیچ‌کدام از این عملیات را به‌صورت ضمنی تصویب یا پیاده‌سازی نمی‌کند.
+
+Stage 0 همچنان **partial / incomplete** است. PR108 باز و Draft باقی می‌ماند و این ممیزی هیچ مجوزی برای DDL، runtime implementation، resource mutation یا production deployment ایجاد نمی‌کند.
