@@ -738,3 +738,58 @@ The exact recursive tree count for the stated filename filter is 167, not 171. S
 Stage 0 همچنان **partial / incomplete** است. دو Trigger فعلی، نویسندگان ضمنی مهمی هستند که باید پیش از آمادگی پیاده‌سازی با G2/G4/G5/G6 سازگار شوند. caller نهایی سلامت Worker و caller فعال‌سازی اولیهٔ Subscription هنوز unresolved هستند. ماتریس کامل تمام writerها، helperها، migrationها، تست‌ها، CAS/revision، idempotency، readback، replay/fencing و recovery نتیجهٔ نامعلوم همچنان باز است.
 
 این تغییر فقط مستندسازی ممیزی است. هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation انجام نشده است. PR همچنان باید Draft/open/unmerged باقی بماند.
+
+## 27. ممیزی کامل زنجیرهٔ Migrationها و اصلاح دقیق Trigger مصرف (2026-12-26)
+
+### 27.1 دامنه و روش
+
+در این پاس، فهرست درخت Git در Commit `69585a21d0a80212ed1446d4bab77afc7b23a72c` شامل **54 فایل Migration از 0001 تا 0054** بود. هر 54 فایل برای تعریف/حذف Trigger و View و نیز mutation مستقیم جدول‌های lifecycle و projection مرتبط بررسی متنی شدند؛ Triggerهای مؤثر در چند Migration پایه/بازنویسی‌کننده به‌صورت بازهٔ کامل SQL خوانده شدند. این یک sweep کامل در سطح فایل‌های Migration موجود در این Commit است، اما جایگزین اجرای دوبارهٔ زنجیره روی SQLite و استخراج catalog نهایی `sqlite_master` از DB واقعی نیست؛ بنابراین در این سند، وضعیت «تعریف‌شده در زنجیرهٔ Migration» از «فعال بودن اثبات‌شده در DB مستقر» جدا می‌ماند.
+
+### 27.2 اصلاح ضروری دربارهٔ لغو Leaseهای دیگر
+
+گزارش §26.2 به‌درستی تغییر خودکار Subscription به `exhausted` در Trigger نهایی را شناسایی کرده بود، اما دربارهٔ revoke شدن Leaseهای دیگر، باید دقیق‌تر و اصلاح شود:
+
+- در `migrations/0001_initial_schema.sql`، Trigger اولیهٔ `trg_usage_batch_validation_apply` بعد از Exhaustion شدن Subscription، تمام `quota_leases` فعال دیگر همان Subscription را به `revoked` تغییر می‌داد و `remaining_bytes` آن‌ها را صفر می‌کرد.
+- در `migrations/0009_quota_unified_reservation_v3.sql`، همین Trigger صریحاً با `DROP TRIGGER IF EXISTS` حذف و با نسخهٔ جدید جایگزین شده است. Comment خود Migration نیز این بازنویسی را «اصلاح نسخهٔ ناامن legacy» می‌نامد.
+- نسخهٔ جایگزین فقط برای Lease با `reporting_mode='data_plane_stream'` accounting همان Lease را اعمال می‌کند: `used_bytes)، `reserved_bytes)، `consumed_reported_bytes)، `remaining_bytes)، وضعیت/زمان بسته‌شدن همان Lease و `accounting_applied`. در آن Trigger هیچ UPDATEای برای revoke کردن Leaseهای دیگر وجود ندارد.
+- مسیر `quota_do_final` نیز در همین Trigger رد می‌شود و accounting آن باید از مسیر settlement مخصوص Quota DO انجام شود.
+
+**اصلاح نتیجه:** در زنجیرهٔ Migration فعلی، ادعای اینکه Trigger نهایی مصرف، Leaseهای فعال دیگر Subscription را revoke می‌کند نادرست است. این رفتار فقط در تعریف قدیمی `0001` وجود داشته و با `0009` جایگزین شده است. این تصحیح، یافتهٔ مستقل دربارهٔ تغییر خودکار Subscription به `exhausted` را تغییر نمی‌دهد.
+
+### 27.3 Triggerهای فعال/بازنویسی‌شدهٔ مرتبط با accounting و lifecycle
+
+- `trg_quota_do_lease_reserve` و سپس نسخهٔ v3 آن، با INSERT شدن Lease projection رزرو را به `subscriptions.reserved_bytes` اضافه می‌کنند. Migration `0019` نسخهٔ v3 را بازنویسی می‌کند تا `updated_at` با زمان قدیمی Outbox به عقب برنگردد. این‌ها projection/accounting رزرو هستند، نه تغییر Subscription lifecycle status.
+- `trg_quota_do_settlement_apply` پس از درج settlement معتبر، مصرف و رزرو Subscription را به‌روزرسانی و همان `quota_lease` را finalized/exhausted می‌کند. این Trigger، projection D1 از رویداد settlement است؛ جایگزین Grant settlement در Quota Ledger DO یا Coordinator slot close نیست و به‌تنهایی مجوز بستن Gate یا مدیریت اتصال موجود را اثبات نمی‌کند.
+- `trg_usage_batch_validation_apply` در نسخهٔ نهایی، در مسیر Data Plane Stream می‌تواند با مصرف معتبر، Subscription را `exhausted` کند. این تغییر authorization-relevant است و با G2 باید revision آن تغییر کند؛ اما Trigger نمی‌تواند Gate را ببندد، Ticketهای قبلی را drain کند یا نتیجهٔ نامعلوم بین DO و D1 را حل کند. پس مسیر exhaustion هنوز با G4/G6 نیازمند طراحی هماهنگ است.
+- `trg_quota_stream_finalization_apply` رزرو باقی‌مانده را آزاد و Lease را از نظر reporting/reservation نهایی می‌کند، ولی در متن Trigger، Subscription status را تغییر نمی‌دهد.
+- Triggerهای terminal Assignment در `0001`، پس از تغییر Assignment به وضعیت terminal، ظرفیت رزروشده را آزاد می‌کنند. Trigger سلامت Worker نیز Assignmentها را مستقیماً failed می‌کند؛ بنابراین زنجیرهٔ health → assignment terminal → capacity release هنوز G5 barrier را دور می‌زند.
+- Guardهای `0004` برای گراف مجاز وضعیت Subscription و پیش‌شرط‌های suspend/reactivation، Guardهای `0008`، `0010`، `0011` و `0012` برای immutability/credential issuance، و Triggerهای `0030` تا `0052` برای جلوگیری از حذف/تغییر هویت و الزام evidence در settlement/release/quarantine هستند. این Guardها integrity را enforce می‌کنند، اما خودشان Gate protocol یا caller orchestration نیستند.
+- Triggerهای `0024` تا `0028` و `0050` تا `0052` عمدتاً lifecycle کلید/منبع Data Plane، provisioning journal و نگهداری evidence را کنترل می‌کنند؛ در sweep، writer مستقیم دیگری برای `workers.status`، `subscriptions.status` یا Assignment lifecycle در آن‌ها شناسایی نشد.
+
+### 27.4 طبقه‌بندی sweep تمام 54 Migration
+
+| بازه/فایل | نتیجهٔ ممیزی |
+|---|---|
+| `0001` | Triggerهای پایهٔ capacity/assignment و worker health؛ Trigger مصرف legacy که بعداً در `0009` جایگزین می‌شود |
+| `0002–0008` | seed/role/admin/usage identity؛ Triggerهای guard و immutability، بدون نویسندهٔ اضافی lifecycle در sweep |
+| `0009` | بازنویسی quota/usage accounting؛ reserve، DO settlement، stream validation و finalization |
+| `0010–0013` | credential lookup/issuance guards و endpoint metadata؛ بدون status writer اضافی |
+| `0014–0015` | Worker infrastructure operation/audit integrity؛ metadata زیرساخت، نه health status |
+| `0016–0023` | reporting cutoff، Quota Ledger registry/outbox/scheduler، conflict/quarantine و بازنویسی reserve projection |
+| `0024–0028` | Data Plane source/signing key/challenge/provisioning journal/lease key pins |
+| `0029–0049` | chronology، immutability، settlement evidence، reservation release evidence و stream finalization guards |
+| `0050–0052` | quarantine evidence retention/storage/source guards |
+| `0053–0054` | provisioning job و credential intent state/identity guards؛ ایجاد این Triggerها به‌خودی‌خود caller نهایی Subscription activation را نشان نمی‌دهد |
+
+### 27.5 نتیجه و کارهای باز
+
+Sweep تمام Migrationهای موجود در Commit بررسی‌شده، Triggerهای lifecycle مؤثر اصلی را به دو خانوادهٔ دارای شکاف Gate محدودتر می‌کند:
+
+1. Worker terminal health → Assignment terminal → ظرفیت آزادشده، که به Gate fan-out/barrier مطابق G5 نیاز دارد.
+2. Usage Stream validated → Subscription exhausted، که باید با revision و Admission Gate و رفتار اتصال‌های موجود مطابق G2/G4/G6 هماهنگ شود.
+
+DO settlement و stream finalization باید از این دو خانواده تفکیک شوند: آن‌ها شواهد/پروژکشن accounting و reservation هستند و نباید به‌اشتباه با Gate close، Grant settlement authority یا Coordinator slot release یکی گرفته شوند.
+
+هنوز موارد زیر حل نشده‌اند: caller نهایی تغییر `workers.status`، caller نهایی `pending_provision → active`، inventory کامل helperها و SQL پویا، بررسی schema catalog واقعی پس از اعمال تمام Migrationها، writer matrix کامل با CAS/revision و recovery، و تست‌های اثبات‌کنندهٔ Gate barrier/unknown outcome. بنابراین Stage 0 همچنان **partial / incomplete** است.
+
+این پاس فقط مستندسازی است؛ هیچ Migration، Trigger، runtime، DDL، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 باید Draft/open/unmerged باقی بماند.
