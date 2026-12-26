@@ -635,3 +635,42 @@ This pass inspected 36 additional test files, emphasizing Worker infrastructure/
 ### Updated bounded conclusion
 
 These 36 additional test files further classify infrastructure-state changes, key custody/source lifecycle and customer-edge behavior as distinct from the missing commerce activation and Worker health writer paths. The 171-file test inventory is not yet exhaustive; remaining Data Plane body/ingress edge tests and other helpers still require systematic closure. The production writer/caller graph and per-writer Gate/CAS/revision/readback/replay/fencing/unknown-outcome matrix remain incomplete. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 25. Seventh focused fixture audit: Data Plane usage-ingress and streaming-boundary tests (2026-12-26)
+
+The current PR head tree was enumerated recursively. It contains 167 files matching `test/**/*.test|spec.{ts,tsx,js,jsx,sql}` under the exact filename filter used for this pass; this differs from the earlier broad working count of 171 test files. The counts should not be treated as interchangeable: the current number is a reproducible path-filter count at this commit, while the earlier figure was a broader approximate inventory. This pass fetched and inspected 16 targeted Data Plane usage-ingress/body-stream test files.
+
+### 25.1 Targeted files and lifecycle SQL scan
+
+The inspected files were:
+
+- `data-plane-usage-ingress-worker.test.ts`
+- `data-plane-usage-ingress-active-key-without-deadline.test.ts`
+- `data-plane-usage-ingress-expiry-vs-cutoff-boundaries.test.ts`
+- `data-plane-usage-ingress-inactive-source.test.ts`
+- `data-plane-usage-ingress-inclusive-lease-expiry.test.ts`
+- `data-plane-usage-ingress-lease-closed-at-boundary.test.ts`
+- `data-plane-usage-ingress-missing-lease-key-pin.test.ts`
+- `data-plane-usage-ingress-post-expiry-observation.test.ts`
+- `data-plane-usage-ingress-reporting-cutoff.test.ts`
+- `data-plane-usage-ingress-revoked-key.test.ts`
+- `data-plane-usage-ingress-verify-only-deadline.test.ts`
+- `data-plane-usage-body-stream-failure-after-complete-json.test.ts`
+- `data-plane-usage-body-stream-timeout-after-complete-json.test.ts`
+- `data-plane-usage-body-stream-timeout-after-partial-chunk.test.ts`
+- `data-plane-usage-body-stream-read-failure.test.ts`
+- `data-plane-usage-total-deadline-across-empty-chunks.test.ts`
+
+A focused line scan for direct SQL statements targeting `subscriptions`, `workers`, `worker_assignments`, `subscription_credentials` and `quota_leases`, plus selected lifecycle status assignments, returned no matches in these 16 files.
+
+### 25.2 Interpretation and limits
+
+- These files primarily exercise Data Plane report-source authentication, key/lease validity boundaries, stream-body limits, cancellation and timeout/error handling.
+- The focused scan did not find direct lifecycle-table SQL mutations in these files. This is a bounded negative finding, not proof that imported helpers or dynamically generated SQL elsewhere cannot affect lifecycle state.
+- The large `data-plane-usage-ingress-worker.test.ts` file was included in the same scan; its 1,594 lines produced no matches for the targeted direct-SQL/status patterns. It still requires helper/call-chain review before being called fully audited.
+- No new production lifecycle writer, final Subscription activation caller, or Worker health-status caller was identified by this test batch.
+
+### Updated Stage 0 conclusion
+
+The exact recursive tree count for the stated filename filter is 167, not 171. Sixteen additional targeted Data Plane ingress/body-stream files have now had a bounded direct-SQL/status scan. The complete helper-generated SQL inventory, full source caller graph, and per-writer CAS/revision/Gate/readback/idempotency/replay/fencing/unknown-outcome matrix remain incomplete. The Worker health-status writer and final commerce Subscription activation caller remain unresolved. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
