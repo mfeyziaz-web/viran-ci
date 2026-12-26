@@ -199,3 +199,23 @@ Still open:
 5. Dynamic SQL, helper-generated SQL and test-only writer inventory.
 
 Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource or production change is authorized by this audit.
+
+
+## 12. Follow-up trace — payment, credential-intent and service invocation boundaries (2026-12-26)
+
+A further targeted read-only pass inspected the payment/deposit services, order operator transition service, Credential intent store, endpoint metadata parser, VLESS credential runtime, Relay runtime, Worker failover notification path and the relevant entrypoint imports.
+
+- `wallet-checkout.ts` and `wallet-deposits.ts` implement wallet checkout/deposit operations. The inspected SQL does not directly create/activate a Subscription, activate an Assignment, or issue/revoke a customer Credential. Payment completion must continue through the durable commerce outbox/intake path; it is not itself proof of service activation.
+- `order-operator-transitions.ts` exposes `startOrderProvisioning`; this operation advances the Order/provisioning workflow but does not establish the final active Subscription/Assignment/Credential tuple. Its complete caller chain remains unproven.
+- `commerce-credential-intent-store.ts` persists and advances Credential issuance intent state. It is not the final `subscription_credentials` issuance batch; that D1 write remains in `active-credential-issuance.ts`.
+- `vless-endpoint-metadata.ts` parses/validates endpoint metadata; it is not a D1 lifecycle writer.
+- `active-credential-issuance.ts` exports `issueVlessCredential` and `issueNonCommerceVlessCredential`. The inspected `src/index.ts` and Telegram webhook do not call either export. Do not infer a live issuance route from the presence of the module or its tests.
+- `worker-failover.ts` exports `requestWorkerFailover`; the scheduled handler imports the notification dispatcher/outbox path, not this failover decision service. The actual failover decision caller or manual invocation remains to be located.
+- `internal-relay-runtime.ts` composes authentication, Coordinator, Ledger and provisioning dependencies, but composition alone does not wire a customer route. The inspected Worker entrypoint still has no VLESS/WebSocket route invoking `prepareAndAdmitVlessRelay`.
+- The Worker resource/deployment/version modules contain multiple `UPDATE workers` statements. Their exact target columns must be represented in the final writer matrix; the inspected paths previously classified as infrastructure/deployment metadata must not be reclassified as health-`status` writers without a statement proving that column is changed.
+
+### Classification and remaining proof
+
+These checks strengthen the negative entrypoint evidence but do not prove that the exported services have no caller anywhere: internal/manual invocation, an uninspected helper, an external caller, or dynamic dispatch remains possible. The exact commerce final-activation caller, Credential issuance caller, and failover decision caller are still unresolved. The source-wide caller scan and test/fixture writer scan are not declared complete.
+
+**Checklist:** payment/order and Credential-intent boundaries received an additional targeted pass. Stage 0 remains partial; no runtime or infrastructure implementation is authorized by this audit.
