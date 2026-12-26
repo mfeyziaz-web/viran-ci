@@ -387,3 +387,52 @@ Still open; Stage 0 is **not complete**:
 - Cause-specific existing-connection behavior and unresolved numeric Grant policy remain separate open product decisions; this audit does not decide them.
 
 Documentation only. No runtime, SQL/DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+
+## 17. Lifecycle-focused test-to-invariant map and trigger precision (2026-12-26)
+
+A focused read of eight lifecycle-related test files and the relevant production services/migrations was completed at `0d392febb52d424ea0c34573b6c0788238fddbda`. The repository tree contains 171 files under `test/` with TypeScript/JavaScript/SQL extensions (including helper and fixture files); this section maps the principal lifecycle tests, not every test file.
+
+### 17.1 Production database trigger versus application health writer
+
+The exact database-side Worker health propagation is now confirmed in migration `0001_initial_schema.sql`, trigger `trg_worker_terminal_health_fails_assignments` (lines 2387–2403):
+- On a Worker status change to `unhealthy`, `disabled` or `deleted`, it marks that Worker's Assignments in `provisioning`, `active` or `draining` as `failed` and assigns a cause-specific failure code.
+- This is a SQLite trigger consequence, not the application service/caller that updates `workers.status`.
+- The source-wide scan still found no production TypeScript/JavaScript `UPDATE workers SET status` health writer. The exact application-side command and caller remain unresolved.
+- `test/worker-failover.test.ts` explicitly exercises the database trigger by updating Worker status to `unhealthy`; it does not identify the production caller.
+
+This clarifies the prior statement that the health trigger was known but its application-side initiating writer was not: the trigger is confirmed; only its initiating application writer/caller is still unknown.
+
+### 17.2 Focused test-to-invariant map
+
+| Test file | Direct fixture/service activity | Invariant or boundary exercised |
+|---|---|---|
+| `test/worker-failover.test.ts` | Seeds Worker, Subscription and Assignment; invokes `requestWorkerFailover`; changes Worker status in replay scenario | Failover service behavior, idempotent replay, trigger-driven terminal Assignment failure; test-only invocation |
+| `test/active-credential-issuance.test.ts` | Seeds active commerce tuple; invokes both Credential issuance exports; manually fails a source Assignment and seeds target Worker/Assignment | Credential issuance/idempotency and stale lease rejection; manual failover-like setup is fixture SQL, not production Gate coordination |
+| `test/order-operator-transitions.test.ts` | Seeds Order and payment facts; invokes `startOrderProvisioning` | Paid-to-provisioning Order transition and retry behavior; not final Subscription activation |
+| `test/subscription-operator-transitions.test.ts` | Seeds Order, Subscription, Worker, Assignment and quota lease | Suspension transition path and its D1 preconditions; does not prove a Gate barrier |
+| `test/worker-infrastructure-terminal-state.test.ts` | Seeds Worker infrastructure state | Infrastructure terminal-state behavior; not the Worker health `status` application writer |
+| `test/data-plane-usage-ingestion.test.ts` | Seeds lifecycle graph and performs many direct/dynamic `quota_leases` mutations | Reporting, revocation, uncertainty, finalization and reservation-release boundaries; fixture mutations must not be read as production application writers |
+| `test/commerce-provisioning-intake.test.ts` | Seeds Subscription/Worker state; imports and calls Credential issuance in a test scenario | Intake and service-boundary behavior; direct test invocation does not establish a production commerce caller |
+| `test/production-migration.test.ts` | Migration-chain checks | Schema/trigger integration; no direct lifecycle DML match in the inspected test source |
+
+### 17.3 Quota trigger semantics — corrected precision
+
+The inspected migration definitions distinguish three transitions; they must not be conflated:
+
+1. **Legacy usage-batch validation trigger in migration 0001** (`trg_usage_batch_validation_apply`): validated billable usage updates Subscription used/reserved counters and can set Subscription status to `exhausted` when quota is reached.
+2. **Grant/DO settlement trigger in migration 0009** (`trg_quota_do_settlement_apply`): inserts the unused-reservation release record, updates Subscription usage/reserved counters, and finalizes the Grant projection in `quota_leases`. Its inspected Subscription UPDATE does **not** itself set Subscription status to `exhausted`. Do not describe this trigger as a Subscription exhaustion writer.
+3. **V3 stream usage validation trigger in migration 0009** (`trg_usage_batch_validation_apply`): applies validated stream usage and can set Subscription status to `exhausted` when the quota boundary is reached. The separate `trg_quota_stream_finalization_apply` releases remaining reservation based on a final watermark and updates lease reporting/reservation state; it does not itself set Subscription status to `exhausted`.
+
+These are D1 trigger effects. No Gate-aware application handoff was found in the inspected usage-ingestion/projection path. An exhaustion status update is not evidence that Admission Gate closure, existing-connection handling, Grant settlement or Coordinator slot release has occurred.
+
+### 17.4 Remaining Stage 0 gaps
+
+- Exact application-side Worker health `status` writer and its caller.
+- Complete final commerce activation caller chain.
+- Full semantic caller graph for failover, Credential issuance and provisioning, including indirect/dynamic/external dispatch.
+- Exhaustive SQL and helper-generated fixture mutation inventory across all 171 test files.
+- Per-writer CAS/generation, admission-revision, Gate barrier, readback, idempotency, unknown-outcome recovery and test matrix.
+
+Stage 0 remains **partial**. This section is documentation-only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
