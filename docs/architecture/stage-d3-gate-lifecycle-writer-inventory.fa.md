@@ -1159,3 +1159,29 @@ Manifest باید از خروجی واقعی همان زنجیرهٔ Migration �
 **نتیجه:** Stage 0 همچنان partial/incomplete است. پیش از هر implementation باید caller واقعی و orchestration مالک هر lifecycle transition مشخص شود؛ ساخت scheduler یا فرض کردن job runner به‌عنوان provisioner، بدون تصمیم و شواهد بیشتر، مجاز یا مستند نیست.
 
 **مرز ایمنی:** این پاس فقط بازخوانی Source و مستندسازی است. هیچ runtime، تست اجرایی، SQL/DDL، Migration، binding، route، secret، scheduler، Cloudflare resource یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 36. ممیزی مرز ورودی Telegram و Callerهای عملیاتی (2026-12-26)
+
+### 36.1 زنجیرهٔ ورودی قابل‌مشاهده
+
+- در `src/index.ts` مسیر `/telegram/webhook` به `handleTelegramWebhook` واگذار می‌شود.
+- `src/telegram/webhook.ts` پس از اعتبارسنجی webhook، پیام‌های غیر-bootstrap را به `handleTelegramWalletCommand` می‌فرستد.
+- فهرست فرمان‌های پشتیبانی‌شده در `src/telegram/wallet-commands.ts` محدود به `/start`، `/help`، `/wallet`، `/deposit`، `/mydeposits`، `/deposits`، `/approve`، `/reject`، `/receipt` و `/buy` است.
+- در این handler، فرمان عملیاتی برای suspend/cancel/reactivate/expire کردن Subscription یا تغییر health/status مربوط به Worker مشاهده نشد. عملیات مالی و خرید نیز به‌تنهایی Caller چرخهٔ عمر Provisioning یا Subscription محسوب نمی‌شوند.
+
+### 36.2 نتیجه و محدودیت
+
+این بازبینی نشان می‌دهد Telegram webhook فعلی، در مسیر Source بررسی‌شده، ورودی مستقیم برای transitionهای lifecycle مورد بحث ارائه نمی‌کند. این یافته نبود API خصوصی، invocation دستی، job runner خارجی، فراخوانی پویا یا Caller خارج از مخزن/Entry Point را اثبات نمی‌کند. بنابراین مالک نهایی این transitionها همچنان unresolved باقی می‌ماند و نباید با حدس، یک فرمان Telegram یا Scheduler جدید به‌عنوان Caller معرفی شود.
+
+### 36.3 اثر بر Stage 0
+
+| مسیر | نتیجه |
+|---|---|
+| Telegram webhook → wallet command handler | زنجیرهٔ فراخوانی مستقیم شناسایی شد |
+| فرمان‌های Telegram برای Subscription lifecycle | در فهرست فرمان‌های بررسی‌شده مشاهده نشد |
+| Caller نهایی suspend/cancel/expiry/reactivation | unresolved |
+| Caller نهایی Worker health writer | unresolved |
+| Commerce provisioning job runner invocation | unresolved؛ در Scheduled handler فعلی dispatch مشاهده نشد |
+
+**مرز ایمنی:** این بخش فقط ممیزی Source و مستندسازی است؛ هیچ runtime، فرمان Telegram، API، scheduler، تست اجرایی، DDL، Migration، binding، secret، Cloudflare resource یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
