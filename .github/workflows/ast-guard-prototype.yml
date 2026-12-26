@@ -27,6 +27,8 @@ jobs:
           node-version: "22"
       - name: Install existing project dependencies
         run: npm install --no-audit --no-fund
+      - name: Install TypeScript 6 compiler API compatibility package (ephemeral)
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund @typescript/typescript6@^6.0.2
       - name: Generate local test binding types
         run: npm run cf-typegen
       - name: Run isolated read-only probe
