@@ -918,3 +918,79 @@ Stage 0 همچنان **partial / incomplete** است. PR108 باز و Draft با
 Stage 0 همچنان **partial / incomplete** است. پیش از اعلام readiness باید تست‌های Gate barrier و Ticket drain، revision CAS/fencing، RPC authentication/replay، و recovery نتیجهٔ نامعلوم برای هر مرز D1/DO طراحی شوند. همچنین schema catalog دقیق نهایی باید از DB محلی ساخته‌شده با تمام Migrationها استخراج و با فهرست مورد انتظار مقایسه شود.
 
 این پاس فقط مستندسازی ممیزی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 31. تفکیک تست‌های Admission/Coordinator/Quota موجود از Admission Gate جدید (2026-12-26)
+
+### 31.1 Admission Saga فعلی
+
+`test/connection-admission-saga.test.ts` سناریوهای زیر را روی Memory Coordinator و Memory Quota Ledger پوشش می‌دهد:
+
+- ترتیب reserve → quota admission → Coordinator activation و replay idempotent.
+- رد شدن quota بدون ساخت Session/Grant و abort کردن reservation در حالت pending.
+- حفظ pending slot وقتی نتیجهٔ quota admission یا وضعیت Ledger نامعلوم است.
+- عدم compensation پس از پاسخ مبهم activation.
+- تبدیل quota به `uncertain` پیش از abort قطعی، و حفظ reservation در این فاصله.
+- retry compensation نامعلوم و سپس abort امن pending slot.
+- توقف fail-closed در صورت conflict هویت quota برای request identity تکراری.
+
+این تست‌ها برای منطق saga فعلی و مدیریت unknown outcome مفیدند، اما چون وابستگی‌ها Memory fake هستند، persistence واقعی DO یا Gate serialization را ثابت نمی‌کنند.
+
+### 31.2 Relay admission barrier فعلی
+
+`test/relay-admission-orchestrator.test.ts` نشان می‌دهد Relay فقط پس از readback معتبر Coordinator و Session/Grant شروع می‌شود؛ از `grantedBytes` استفاده می‌کند، نه `requestedBytes`. همچنین stale fencing token، Grant غیر-open، Grant منقضی‌شده در لحظهٔ readback و رد شدن bridge start را fail-closed/uncertain می‌کند. در رد bridge، Coordinator فعال همچنان occupied باقی می‌ماند.
+
+این تست نیز Memory fake دارد. این barrier، readback پیش از Relay را اثبات می‌کند، اما Gate ticket/revision را ندارد و معادل مرحله‌های 5 تا 8 ترتیب G3 نیست.
+
+### 31.3 Connection Coordinator Durable Object
+
+`test/connection-coordinator-do.test.ts` با SQLite-backed DO موارد مهم‌تری را مستقیماً بررسی می‌کند:
+
+- serialization فرمان‌های هم‌زمان و deduplication retry هم‌زمان؛
+- باقی ماندن connection record و command receipt پس از eviction/reactivation؛
+- باقی ماندن connection در ظرفیت occupied پس از revoke تا زمان close confirmation صریح؛
+- رد confirmClose مستقیم وقتی connection هنوز `closing` نشده؛
+- release فقط برای pending slot با evidence مستقل `relayHandoff: not_started` و ثبت وضعیت جداگانهٔ `aborted`.
+
+این تست‌ها invariantهای Coordinator را تقویت می‌کنند و با G6 سازگارند: Gate close یا revoke به‌تنهایی Coordinator slot را آزاد نمی‌کند. اما Gate barrier و auth/fencing بین سرویس‌ها را آزمایش نمی‌کنند.
+
+### 31.4 Quota Ledger Durable Object
+
+`test/worker-native-quota-ledger-do.test.ts` پوشش عملیاتی قابل‌توجهی دارد:
+
+- Grant نامطمئن رزرو را نگه می‌دارد و گزارش دیررس می‌تواند آن را settle کند؛
+- گزارش دیررس پس از expiry/revocation قابل‌settlement است، بدون باز شدن دوبارهٔ allocation؛
+- close/revoke با Grantهای باز، برای هر Grant رویداد `grant.uncertain` می‌سازد و رزرو را حفظ می‌کند؛
+- Outbox eventها ترتیب و identity پایدار دارند، delivery acknowledgment idempotent است و خرابی درج Outbox، تغییر quota state را rollback می‌کند؛
+- state و Outbox پس از DO eviction بازیابی می‌شوند؛
+- state malformed یا correlation identity نامعتبر fail-closed می‌شود؛
+- revoke شدن Subscription، Grant باز را `uncertain` می‌کند و reservation را آزاد نمی‌کند؛
+- partial Grant دقیق، replay و conflict identity تست شده است؛
+- Grantهای unsettled بعد از revocation محفوظ می‌مانند تا evidence معتبر برسد.
+
+این شواهد، authority و recovery داخلی Quota Ledger را بهتر از تست‌های صرفاً Memory پوشش می‌دهند. با این حال، هماهنگی چند DO با Admission Gate و ترتیب Gate barrier پیش از mutationهای D1 را ثابت نمی‌کنند.
+
+### 31.5 Scheduler و callerهای فعلی در entrypoint
+
+در `src/index.ts`، scheduled entrypoint فعلی فقط این dispatcherها را اجرا می‌کند: Quota Outbox، اعلان Failover و Worker infrastructure reconciliation. مسیر Worker reconciliation به‌روزرسانی infrastructure/deployment metadata است؛ در این entrypoint، Worker health monitor/status writer یا Subscription activation/expiry/cancellation dispatcher دیده نمی‌شود. این مشاهده با sweep قبلی 93 فایل Source سازگار است، اما همچنان محدود به repository و entrypoint فعلی است.
+
+### 31.6 مرز دقیق میان قابلیت‌های موجود و Gate جدید
+
+| قابلیت | وضعیت قابل‌اثبات |
+|---|---|
+| Connection Admission Saga و unknown outcome | وجود دارد؛ تست Memory fake دارد |
+| Relay start پس از authoritative readback | وجود دارد؛ تست orchestration با Memory fake دارد |
+| Coordinator persistence، command replay و slot lifecycle | وجود دارد؛ SQLite-backed DO تست شده |
+| Quota Ledger reservation، uncertain settlement و Outbox recovery | وجود دارد؛ DO SQLite تست شده |
+| Gate اختصاصی per-Subscription و monotonic admission revision | در Source/Binding/Test tree فعلی پیدا نشد؛ در سطح معماری G1/G2 مصوب است |
+| Gate ticket issuance/completion و lifecycle close/drain | implementation/test اجرایی پیدا نشد |
+| G7 service identity authentication و authorization برای RPCهای داخلی Gate/Coordinator/Ledger | تست اجرایی در این مجموعه شناسایی نشد |
+| fan-out سلامت Worker به Gateهای همهٔ Subscriptionهای متأثر | caller فعلی شناسایی نشد |
+
+### 31.7 نتیجه
+
+VIRAN از قبل اجزای واقعی مهمی برای Saga، Coordinator و Quota Ledger دارد؛ بنابراین Stage D3 نباید آن‌ها را دوباره‌سازی یا authority آن‌ها را در Gate ادغام کند. Admission Gate یک لایهٔ serialization و lifecycle barrier جدید است که باید روی این اجزا بنشیند و به‌صورت جداگانه تست شود. به‌ویژه، تست‌های موجودِ Coordinator و Ledger شواهد مهمی برای حفظ ظرفیت occupied و رزروهای uncertain فراهم می‌کنند و باید در تست‌های integration آینده به‌عنوان invariantهای زیرین حفظ شوند.
+
+Stage 0 همچنان **partial / incomplete** است. مرحلهٔ بعدی تکمیل writer matrix واحد و سپس طرح تست integration برای ترتیب G3/G4/G5/G6/G7 است؛ این مرحله هنوز مجوز implementation یا تغییر قراردادهای مصوب نیست.
+
+این پاس فقط مستندسازی ممیزی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
