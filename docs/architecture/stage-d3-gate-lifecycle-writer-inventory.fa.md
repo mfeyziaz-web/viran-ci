@@ -436,3 +436,22 @@ These are D1 trigger effects. No Gate-aware application handoff was found in the
 - Per-writer CAS/generation, admission-revision, Gate barrier, readback, idempotency, unknown-outcome recovery and test matrix.
 
 Stage 0 remains **partial**. This section is documentation-only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 18. Follow-up test-fixture boundary audit (2026-12-26; PR head `f8b9b6ecec9eae0844ee8439a333a3da25fdc546`)
+
+A further focused read examined the lifecycle-sensitive portions of `test/commerce-provisioning-intake.test.ts`, `test/active-credential-issuance.test.ts`, `test/worker-failover.test.ts`, `test/subscription-operator-transitions.test.ts`, `test/data-plane-usage-ingestion.test.ts`, `test/worker-infrastructure-terminal-state.test.ts`, `test/order-operator-transitions.test.ts` and `test/relay-admission-orchestrator.test.ts`.
+
+### Confirmed fixture behavior
+
+- **Commerce provisioning fixture is not an end-to-end activation proof.** In `test/commerce-provisioning-intake.test.ts`, helper `prepareJob` directly changes its seeded Subscription from `pending_provision` to `active`, then inserts an already-active Worker Assignment before it claims the provisioning job. The job runner is therefore tested against a preconstructed active tuple; this fixture does not test or identify a production caller that performs final Subscription/Assignment activation.
+- **Credential failover scenario is manually assembled.** In `test/active-credential-issuance.test.ts`, the failover-rotation test directly fails the old Assignment and inserts the next Worker and already-active Assignment in a test D1 batch, then calls the Credential issuance service. This tests Credential rotation against a changed active binding, not production failover orchestration or Gate serialization.
+- **Worker health trigger test is deliberately a database-trigger exercise.** In `test/worker-failover.test.ts`, a test directly updates Worker health status to `unhealthy` after the failover replay assertions. This demonstrates the SQLite trigger consequence; it does not supply the missing production health-status writer/caller.
+- **Usage ingestion fixtures mutate the D1 lease projection directly.** In `test/data-plane-usage-ingestion.test.ts`, tests directly set `quota_leases.status='revoked'` and `closed_at` before submitting reports at or around closure boundaries. Those fixture operations establish reporting acceptance semantics for already-closed projections; they are not Quota Ledger Grant settlement or production Gate closure.
+- **Suspension and order tests remain service-boundary tests.** Their seeded lifecycle graphs and invoked service paths validate the transitions they call, but do not reveal an unobserved external dispatcher or establish the complete production caller chain.
+
+### Updated interpretation
+
+The focused fixtures reinforce an important coverage limit: several tests intentionally construct the post-transition state needed by the unit under test. Passing those tests must not be interpreted as evidence that the upstream production transition, Gate barrier, admission-revision CAS, or cross-DO recovery path is implemented.
+
+This pass adds exact fixture semantics but does **not** complete the 171-file test inventory. The remaining work is to classify the other test files and shared helpers for direct SQL, generated SQL, helper-mediated mutations and the specific production invariant each test actually exercises. Stage 0 remains **partial**. Documentation only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge.
