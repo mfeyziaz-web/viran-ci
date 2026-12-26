@@ -674,3 +674,67 @@ A focused line scan for direct SQL statements targeting `subscriptions`, `worker
 ### Updated Stage 0 conclusion
 
 The exact recursive tree count for the stated filename filter is 167, not 171. Sixteen additional targeted Data Plane ingress/body-stream files have now had a bounded direct-SQL/status scan. The complete helper-generated SQL inventory, full source caller graph, and per-writer CAS/revision/Gate/readback/idempotency/replay/fencing/unknown-outcome matrix remain incomplete. The Worker health-status writer and final commerce Subscription activation caller remain unresolved. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+## 26. هشتمین ممیزی متمرکز: نویسندگان ضمنی در Triggerهای D1 و تعارض با Admission Gate (2026-12-26)
+
+این پاس پس از ممیزی مسیرهای سرویس، Triggerهای اصلی Schema را بررسی کرد. هدف، جداکردن نویسندهٔ مستقیم TypeScript از تغییر وضعیت ضمنی‌ای بود که SQLite در همان تراکنش اجرا می‌کند. این بررسی هنوز ممیزی کامل تمام 54 migration یا تحلیل اثباتی همهٔ SQLهای پویا و helperها نیست.
+
+### 26.1 Trigger سلامت Worker و شکست خودکار Assignmentها
+
+در `migrations/0001_initial_schema.sql`، Trigger زیر وجود دارد:
+
+- `trg_worker_terminal_health_fails_assignments`
+- نوع: `AFTER UPDATE OF status ON workers`
+- شرط: تغییر واقعی وضعیت Worker به یکی از `unhealthy`، `disabled` یا `deleted`.
+- اثر: همهٔ Assignmentهای همان Worker با وضعیت `provisioning`، `active` یا `draining` را به `failed` تغییر می‌دهد؛ `failure_code` و زمان پایان را نیز ثبت می‌کند.
+- Trigger جداگانهٔ terminal Assignment، آزادسازی Capacity Reservationهای واجد شرایط را در همان زنجیره انجام می‌دهد.
+
+در G5 تأییدشده، ترتیب لازم برای هر Subscription متأثر این است: ثبت intent پایدار، بستن Gate همان Subscription، تعیین تکلیف Ticketهای قبلی و توقف روی نتیجهٔ نامعلوم، سپس transition دقیق Assignment. Trigger فعلی این ترتیب را رعایت نمی‌کند: با UPDATE وضعیت Worker، Assignmentها را مستقیماً و به‌صورت fan-out درون D1 تغییر می‌دهد؛ در SQLite Trigger امکان فراخوانی Admission Gate DO یا انتظار برای پاسخ آن وجود ندارد.
+
+**نتیجه:** این Trigger یک مانع معماری قطعی برای Stage 0/آمادگی پیاده‌سازی است. مسیر terminal-health باید در طراحی اجرایی به orchestration پایدار و fan-out مطابق G5 منتقل/بازطراحی شود؛ تغییر مستقیم وضعیت Worker نباید بتواند پیش از Gate barrier، Assignmentهای Subscriptionها را terminal کند. در این پاس هیچ Trigger یا migration تغییر نکرده است.
+
+### 26.2 Trigger مصرف و Exhaustion خودکار Subscription
+
+در همان migration، Trigger `trg_usage_batch_validation_apply` پس از تغییر `usage_batches.integrity_status` از `received` به `validated` این عملیات را انجام می‌دهد:
+
+- افزایش `subscriptions.used_bytes` و اصلاح `reserved_bytes`.
+- در صورت رسیدن مصرف تجمعی به `quota_bytes`، تغییر وضعیت Subscription از `active` یا `suspended` به `exhausted` و ثبت `ended_at`.
+- به‌روزرسانی Lease مصرف‌شده و در صورت اتمام Grant، تغییر وضعیت همان Lease.
+- در صورت Exhaustion شدن Subscription، تغییر وضعیت Leaseهای فعال دیگر آن Subscription به `revoked`.
+
+این Trigger یک نویسندهٔ ضمنی Subscription lifecycle است؛ در نتیجه فهرست نویسندگان فقط به serviceهایی که صریحاً `UPDATE subscriptions` دارند محدود نیست. طبق G2، تغییر وضعیت Subscription یک تغییر authorization-relevant است؛ طبق G4/G6، بستن Gate برای جلوگیری از admission جدید و مدیریت اتصال‌های موجود باید جداگانه و با شواهد معتبر انجام شود. Trigger فعلی هیچ Gate barrier یا revision coordination انجام نمی‌دهد. تغییر وضعیت D1 به `exhausted` و revoke شدن projectionهای `quota_leases` نیز به‌تنهایی Settlement معتبر Grant در Quota Ledger DO یا آزادسازی Coordinator slot محسوب نمی‌شود.
+
+**نتیجه:** مسیر exhaustion فعلی نیز با پروتکل Gate تأییدشده هماهنگ نیست. طراحی اجرایی باید مشخص کند چگونه مصرف معتبر ثبت می‌شود و lifecycle exhaustion فقط پس از barrier لازم اعمال می‌گردد، بدون اینکه گزارش مصرف یا accounting رزرو/مصرف از دست برود. این پاس هیچ رفتار اجرایی یا Trigger را تغییر نداده است.
+
+### 26.3 Guardهای وضعیت Subscription و حدود معنای آن‌ها
+
+بررسی `migrations/0004_subscription_transition_guards.sql` نشان داد:
+
+- `trg_subscriptions_status_transition_guard` گراف مجاز وضعیت را محدود می‌کند؛ از جمله `pending_provision → active/failed`، `active → exhausted/expired/suspended/cancelled` و `suspended → active/exhausted/expired/cancelled`.
+- Trigger تعلیق، نبود Assignment زنده، Lease فعال، Credential فعال و Capacity رزروشده را کنترل می‌کند و وجود audit مستدل را لازم می‌داند.
+- Trigger فعال‌سازی مجدد از `suspended`، وجود مسیر آماده شامل Assignment فعال، Worker فعال، Lease فعال، Credential فعال و Capacity متعهدشده را کنترل می‌کند.
+
+این Guardها integrity شرط‌های D1 را تقویت می‌کنند، اما جایگزین Admission Gate نیستند: هیچ‌کدام Ticketهای باز را drain نمی‌کنند، revision را هماهنگ نمی‌کنند یا unknown outcome بین D1 و DOها را حل نمی‌کنند. همچنین Guard فعال‌سازی مجدد برای `suspended → active` است و به‌خودی‌خود فراخوان نهایی فعال‌سازی اولیهٔ `pending_provision → active` را اثبات نمی‌کند.
+
+### 26.4 تفکیک وضعیت زیرساخت از سلامت Worker
+
+در Source paths بررسی‌شده، عملیات resource provisioning، version upload، deployment و reconciliation فیلدهای `infrastructure_state`، شناسه‌های Cloudflare و metadata نسخه/Deployment را تغییر می‌دهند. این‌ها نویسندهٔ وضعیت سلامت `workers.status` نیستند. Trigger سلامت بالا فقط اثر پس از تغییر `workers.status` را مشخص می‌کند؛ caller اپلیکیشنی که این تغییر سلامت را آغاز می‌کند، در مسیرهای بررسی‌شده شناسایی نشد.
+
+### 26.5 جمع‌بندی نویسندگان و شکاف‌های باقی‌مانده
+
+| نویسنده/مسیر | اثر lifecycle | شکاف Gate |
+|---|---|---|
+| `worker-failover.ts` | جایگزینی Assignment و فعال‌سازی Assignment جدید در D1 batch | Gate barrier و revision/fencing پیش از تغییر Assignment در مسیر دیده نشد |
+| `subscription-operator-transitions.ts` | revoke کردن Assignment/Credential/Lease projection و تعلیق Subscription | Gate close و drain پیش از D1 batch در مسیر دیده نشد |
+| `trg_usage_batch_validation_apply` | Exhaustion Subscription و revoke کردن Lease projectionهای دیگر | Trigger نمی‌تواند Gate را ببندد یا ticketهای قبلی را تعیین تکلیف کند |
+| `trg_worker_terminal_health_fails_assignments` | terminal کردن Assignmentهای Worker و شروع زنجیرهٔ release ظرفیت | fan-out فعلی Gate barrier تأییدشدهٔ G5 را دور می‌زند |
+| commerce provisioning intake | ایجاد Subscription در وضعیت `pending_provision` و ایجاد job | فراخوان نهایی `pending_provision → active` در مسیرهای بررسی‌شده شناسایی نشد |
+| Worker health application writer | تغییر `workers.status` | caller/dispatcher آغازکننده در مسیرهای بررسی‌شده شناسایی نشد |
+
+یافتهٔ منفی دربارهٔ دو caller آخر، محدود به مسیرهای Source و migration بررسی‌شده است؛ نبود آن‌ها در کل سامانه یا در callerهای پویا/خارج از این درخت اثبات نشده است. همین‌طور این ممیزی Triggerها فقط migrationهای `0001`، `0004`، `0014`، `0053` و `0054` را به‌صورت هدفمند بررسی کرده و ادعای ممیزی کامل تمام migrationها را ندارد.
+
+### وضعیت Stage 0
+
+Stage 0 همچنان **partial / incomplete** است. دو Trigger فعلی، نویسندگان ضمنی مهمی هستند که باید پیش از آمادگی پیاده‌سازی با G2/G4/G5/G6 سازگار شوند. caller نهایی سلامت Worker و caller فعال‌سازی اولیهٔ Subscription هنوز unresolved هستند. ماتریس کامل تمام writerها، helperها، migrationها، تست‌ها، CAS/revision، idempotency، readback، replay/fencing و recovery نتیجهٔ نامعلوم همچنان باز است.
+
+این تغییر فقط مستندسازی ممیزی است. هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation انجام نشده است. PR همچنان باید Draft/open/unmerged باقی بماند.
