@@ -861,3 +861,60 @@ Stage 0 همچنان **partial / incomplete** است. پیش از هر implement
 برای ادامهٔ Stage D3، ابتدا باید تصمیم معماری/محصولی دربارهٔ عملیات غایب (activation، cancellation، expiry، reactivation و health ingestion) از روی نیاز واقعی پروژه گرفته شود؛ سپس callerهای مصوب باید به Gate protocol متصل شوند. این سند هیچ‌کدام از این عملیات را به‌صورت ضمنی تصویب یا پیاده‌سازی نمی‌کند.
 
 Stage 0 همچنان **partial / incomplete** است. PR108 باز و Draft باقی می‌ماند و این ممیزی هیچ مجوزی برای DDL، runtime implementation، resource mutation یا production deployment ایجاد نمی‌کند.
+
+
+## 30. ممیزی هدفمند تست‌های failover، تعلیق و بازیابی Outbox (2026-12-26)
+
+### 30.1 تست‌های Worker failover
+
+در `test/worker-failover.test.ts` سناریوهای زیر مستقیماً بررسی می‌شوند:
+
+- شواهد سلامت مقصد کهنه باشد، نتیجه `no_candidate` می‌شود و Assignment فعال قبلی دست‌نخورده می‌ماند؛ رویداد no-candidate نیز در Outbox ثبت می‌شود.
+- ظرفیت عملیاتی مقصد نامعلوم باشد، failover با حالت fail-closed رد می‌شود.
+- failover موفق، Assignment قدیمی را `failed` و Assignment جایگزین را `active` می‌کند؛ ظرفیت measured از Pool قدیمی آزاد و در Pool جدید رزرو می‌شود و ظرفیت commitment نیز از Pool قدیمی آزاد و در Pool جدید commit می‌شود.
+- replay همان درخواست، `already_processed` می‌دهد؛ حتی وقتی Assignment جدید بعداً از وضعیت فعال خارج شده باشد، replay نتیجهٔ تصمیم قبلی را حفظ می‌کند.
+
+این تست‌ها صحت منطق ظرفیت، سلامت مقصد، D1 batch و idempotency تصمیم failover را در مرز Service اثبات می‌کنند. اما هیچ‌یک Gate اختصاصی Subscription، Ticket، بستن Gate، drain کردن Ticketهای قبلی، revision fencing، احراز هویت RPC بین DOها یا بازیابی نتیجهٔ نامعلوم میان Gate/Coordinator/Quota Ledger را اجرا نمی‌کند. Fixture نیز با INSERT/UPDATE مستقیم D1 ساخته می‌شود؛ بنابراین این تست‌ها شاهد اجرای barrier مصوب G1 تا G7 نیستند.
+
+### 30.2 تست‌های تعلیق Subscription
+
+در `test/subscription-operator-transitions.test.ts` دو رفتار مشخص پوشش داده می‌شود:
+
+- actor فاقد مجوز فعال، رد می‌شود و وضعیت Subscription همچنان `active` باقی می‌ماند.
+- تعلیق مجاز، در یک D1 batch وضعیت Subscription را `suspended`، Assignment و Credential را `revoked` و quota lease projection را `revoked` می‌کند؛ audit شامل actor و reason ثبت می‌شود و replay همان idempotency key نتیجهٔ `already_suspended` می‌دهد. استفادهٔ مجدد از همان کلید با reason متفاوت، conflict می‌دهد و audit تکراری ایجاد نمی‌کند.
+
+**یافتهٔ مهم دربارهٔ authority سهمیه:** همین تست صریحاً پس از تعلیق انتظار دارد `subscriptions.reserved_bytes = 400`، `quota_leases.remaining_bytes = 400` و `quota_leases.reservation_held_bytes = 400` باقی بمانند، با اینکه وضعیت projection Lease برابر `revoked` شده است. بنابراین تست موجود خودش تأیید می‌کند که revoke شدن D1 projection نه Grant را settle می‌کند و نه رزرو را آزاد می‌کند. این با G6 سازگار است و نباید در پیاده‌سازی آینده، وضعیت `revoked` این projection به‌عنوان terminal evidence یا مجوز release تفسیر شود.
+
+با وجود پوشش permission، atomic D1 transition، audit و idempotency، تست هیچ Gate close/ticket drain یا readback از DOها را اجرا نمی‌کند؛ در نتیجه شکاف G4/G6 همچنان واقعی است.
+
+### 30.3 تست‌های Worker failover notification Outbox
+
+در `test/worker-failover-outbox.test.ts` موارد زیر تست شده‌اند: claim و acknowledge پس از تحویل موفق، retry با backoff محدود، idle ماندن پیش از موعد retry، reclaim کردن processing lease منقضی با lock token جدید، و انتقال به dead-letter پس از سقف تلاش.
+
+این پوشش، بازیابی و fencing مربوط به **اعلان تلگرام/Outbox** است؛ نه lifecycle orchestration مربوط به Assignment، Gate ticket، Grant settlement یا Coordinator slot. موفقیت retry اعلان را نباید evidence موفقیت یا تکمیل failover lifecycle دانست.
+
+### 30.4 تست‌های catalog و Trigger
+
+- `test/production-migration.test.ts` زنجیرهٔ baseline را روی D1 محلی جداگانه اعمال‌شده بررسی می‌کند، وجود مجموعهٔ پایهٔ جدول‌ها را می‌سنجد، حداقل شمار جدول/index/trigger را کنترل می‌کند و حضور Triggerهای مهم از جمله Worker terminal health، Assignment capacity release، failover activation، Subscription status guard، suspend safe-shutdown و reactivation readiness را assert می‌کند.
+- `test/d1-schema.test.ts` نیز وجود Triggerهای failover/capacity و جدول‌های اصلی را در fixture زیرساخت کنترل می‌کند.
+
+این تست‌ها نصب و حضور objectهای کلیدی را تقویت می‌کنند، اما به‌تنهایی برابری دقیق تمام objectهای `sqlite_master` با یک manifest نسخه‌دار، نبود Trigger legacy ناخواسته، یا هماهنگی رفتار Triggerهای lifecycle با Gate را assert نمی‌کنند. هیچ‌یک از تست‌های بررسی‌شده، Gate runtime یا سناریوی unknown outcome بین چند DO را اجرا نمی‌کند.
+
+### 30.5 ماتریس پوشش تست در برابر پروتکل مصوب
+
+| حوزه | پوشش مشاهده‌شده | پوشش اثبات‌نشده |
+|---|---|---|
+| Failover | سلامت مقصد، ظرفیت نامعلوم، انتقال measured/commitment، replay تصمیم | Gate close، per-Subscription ticket drain، revision/fencing و cross-DO recovery |
+| Suspension | permission، D1 batch، audit، idempotency و conflict | Gate barrier، Ticketهای در حال اجرا، readback و unknown outcome |
+| Quota projection | حفظ reserved/remaining/held پس از revoke شدن projection | settlement واقعی Grant و release مبتنی بر terminal evidence |
+| Failover Outbox | retry، lock reclaim، backoff و dead-letter اعلان | تکمیل lifecycle failover یا آزادسازی منابع اتصال |
+| Migration catalog | اعمال schema محلی و وجود Triggerهای منتخب/حداقل شمار objectها | manifest دقیق نهایی و تست سازگاری Trigger با Gate |
+| Admission Gate | تصمیمات و قراردادهای معماری G1–G7 مستند شده‌اند | پیاده‌سازی و تست اجرایی Gate وجود ندارد |
+
+### 30.6 نتیجهٔ این پاس
+
+تست‌های موجود برای منطق فعلی failover، تعلیق و اعلان Outbox مفید و در بخش‌های خود واقعی‌اند؛ اما هیچ‌کدام اثبات‌کنندهٔ Admission Gate protocol نیستند. نکتهٔ مثبت مهم این است که تست تعلیق، باقی ماندن رزرو سهمیه پس از revoke شدن Lease projection را به‌طور صریح assert می‌کند؛ این باید به‌عنوان invariant در تست‌های آینده حفظ شود.
+
+Stage 0 همچنان **partial / incomplete** است. پیش از اعلام readiness باید تست‌های Gate barrier و Ticket drain، revision CAS/fencing، RPC authentication/replay، و recovery نتیجهٔ نامعلوم برای هر مرز D1/DO طراحی شوند. همچنین schema catalog دقیق نهایی باید از DB محلی ساخته‌شده با تمام Migrationها استخراج و با فهرست مورد انتظار مقایسه شود.
+
+این پاس فقط مستندسازی ممیزی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
