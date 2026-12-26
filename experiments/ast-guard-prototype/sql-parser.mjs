@@ -1,5 +1,3 @@
-const IDENT = /^[A-Za-z_][A-Za-z0-9_$]*$/;
-
 function readQuoted(sql, start, quote, close = quote) {
   let value = "";
   let i = start + 1;
@@ -34,7 +32,7 @@ export function tokenizeSql(sql) {
       i = end + 2;
       continue;
     }
-    if (ch === "'" ) {
+    if (ch === "'") {
       const item = readQuoted(sql, i, "'", "'");
       tokens.push({ kind: "string", value: item.value });
       i = item.end;
@@ -127,7 +125,7 @@ function afterWith(tokens) {
 
 function readTable(tokens, index) {
   if (!identifier(tokens[index])) return null;
-  let parts = [tokens[index].value];
+  const parts = [tokens[index].value];
   let i = index + 1;
   while (tokens[i]?.value === "." && identifier(tokens[i + 1])) {
     parts.push(tokens[i + 1].value);
@@ -151,8 +149,6 @@ function classifyOne(tokens) {
   if (!command) return { kind: "empty" };
   let targetIndex = -1;
   let kind = "read";
-  let ddl = false;
-
   if (command === "INSERT" || command === "REPLACE") {
     i++;
     if (word(tokens[i], "OR")) i += 2;
@@ -177,15 +173,11 @@ function classifyOne(tokens) {
       if (word(tokens[i], "IF") && word(tokens[i + 1], "NOT") && word(tokens[i + 2], "EXISTS")) i += 3;
       targetIndex = i;
       kind = "ddl";
-      ddl = true;
-    } else {
-      return { kind: "ddl-other", reason: "CREATE statement outside table-target grammar" };
-    }
+    } else return { kind: "ddl-other", reason: "CREATE statement outside table-target grammar" };
   } else if (command === "ALTER") {
     if (!word(tokens[i + 1], "TABLE")) return { kind: "ddl-other", reason: "ALTER statement outside table-target grammar" };
     targetIndex = i + 2;
     kind = "ddl";
-    ddl = true;
   } else if (command === "DROP") {
     i++;
     if (word(tokens[i], "TABLE")) {
@@ -193,19 +185,14 @@ function classifyOne(tokens) {
       if (word(tokens[i], "IF") && word(tokens[i + 1], "EXISTS")) i += 2;
       targetIndex = i;
       kind = "ddl";
-      ddl = true;
-    } else {
-      return { kind: "ddl-other", reason: "DROP statement outside table-target grammar" };
-    }
+    } else return { kind: "ddl-other", reason: "DROP statement outside table-target grammar" };
   } else if (["SELECT", "VALUES", "PRAGMA", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"].includes(command)) {
     return { kind: "read", command };
-  } else {
-    return { kind: "unsupported", reason: `unsupported leading command: ${command}` };
-  }
+  } else return { kind: "unsupported", reason: `unsupported leading command: ${command}` };
 
   const target = readTable(tokens, targetIndex);
   if (!target) return { kind: "unsupported", reason: "could not resolve target table" };
-  return { kind, command, table: target.table, qualifiedTable: target.qualified, ddl };
+  return { kind, command, table: target.table, qualifiedTable: target.qualified };
 }
 
 export function analyzeSql(sql) {

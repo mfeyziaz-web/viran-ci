@@ -7,9 +7,9 @@ const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
 const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
 if (!configPath) throw new Error("tsconfig.json was not found");
 const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
-if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\\n"));
+if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\n"));
 const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(configPath), { noEmit: true }, configPath);
-if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\\n")).join("\\n"));
+if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
 const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
 const checker = program.getTypeChecker();
 const rootDir = path.resolve(root);
@@ -33,8 +33,8 @@ function receiverClass(receiver) {
   const symbolName = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName() ?? "";
   const typeName = checker.typeToString(type, receiver, ts.TypeFormatFlags.NoTruncation);
   const descriptor = `${symbolName} ${typeName}`;
-  if (/\\bD1Database\\b|\\bD1PreparedStatement\\b/.test(descriptor)) return "d1";
-  if (/\\bSqlStorage\\b/.test(descriptor)) return "do-sqlite";
+  if (/\bD1Database\b|\bD1PreparedStatement\b/.test(descriptor)) return "d1";
+  if (/\bSqlStorage\b/.test(descriptor)) return "do-sqlite";
   if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) return "unresolved";
   return "other";
 }
@@ -58,10 +58,7 @@ for (const sourceFile of productionFiles) {
           if (method === "prepare") counts.d1Prepare++;
           if (method === "exec") counts.d1Exec++;
           if (method === "batch") counts.d1Batch++;
-          if (method === "batch") {
-            // Each D1 prepare is independently audited; batch membership is not required
-            // to discover the SQL text or protected table target.
-          } else {
+          if (method !== "batch") {
             const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
             const add = (rule, detail) => findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule, detail });
             const arg = staticSqlArgument(node.arguments[0]);
