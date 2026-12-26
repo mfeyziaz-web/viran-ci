@@ -14,12 +14,14 @@ export function revokeDataPlaneSource() {}
 `;
 const cases = [
   { name: "clean production source and test-only import", source: "export const safe = true;", test: 'import { revokeDataPlaneSource } from "../src/lifecycle"; void revokeDataPlaneSource;', pass: true },
+  { name: "named pure-helper import", source: 'import { buildDataPlaneKeyChallengeMessage } from "./lifecycle"; void buildDataPlaneKeyChallengeMessage;', pass: true },
   { name: "named import", source: 'import { revokeDataPlaneSource } from "./lifecycle"; revokeDataPlaneSource();' },
   { name: "aliased import", source: 'import { revokeDataPlaneSource as revoke } from "./lifecycle"; revoke();' },
   { name: "namespace property access", source: 'import * as lifecycle from "./lifecycle"; lifecycle.revokeDataPlaneSource();' },
   { name: "unused namespace import", source: 'import * as lifecycle from "./lifecycle"; void lifecycle;' },
   { name: "named re-export", source: 'export { revokeDataPlaneSource as revoke } from "./lifecycle";' },
   { name: "export star", source: 'export * from "./lifecycle";' },
+  { name: "side-effect import", source: 'import "./lifecycle";' },
   { name: "literal dynamic import", source: 'export async function load() { return import("./lifecycle"); }' },
   { name: "literal require", source: 'const lifecycle = require("./lifecycle"); void lifecycle;' },
   { name: "non-literal dynamic import", source: 'export async function load(path: string) { return import(path); }' },

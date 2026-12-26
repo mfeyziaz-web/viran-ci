@@ -53,6 +53,28 @@ function resolvesToLifecycleModule(specifier, containingFile) {
   const resolved = ts.resolveModuleName(specifier, containingFile, parsed.options, ts.sys).resolvedModule;
   return !!resolved && normalize(resolved.resolvedFileName) === allowed;
 }
+function isProtectedNamedBindings(bindings) {
+  if (!bindings) return false;
+  if (ts.isNamespaceImport(bindings)) return true;
+  return bindings.elements.some(element => protectedNames.includes((element.propertyName ?? element.name).text));
+}
+function isDangerousModuleEdge(statement) {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return true; // side-effect import
+    if (clause.name) return true; // default import exposes the module surface
+    return isProtectedNamedBindings(clause.namedBindings);
+  }
+  if (ts.isExportDeclaration(statement)) {
+    if (!statement.exportClause || ts.isNamespaceExport(statement.exportClause)) return true;
+    if (ts.isNamedExports(statement.exportClause)) {
+      return statement.exportClause.elements.some(element =>
+        protectedNames.includes((element.propertyName ?? element.name).text)
+      );
+    }
+  }
+  return false;
+}
 
 const findings = [];
 const moduleEdges = [];
@@ -70,7 +92,8 @@ for (const sourceFile of productionFiles) {
   for (const statement of sourceFile.statements) {
     if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
         statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) &&
-        resolvesToLifecycleModule(statement.moduleSpecifier.text, sourceFile.fileName)) {
+        resolvesToLifecycleModule(statement.moduleSpecifier.text, sourceFile.fileName) &&
+        isDangerousModuleEdge(statement)) {
       const isImport = ts.isImportDeclaration(statement);
       const isStar = ts.isExportDeclaration(statement) && !statement.exportClause;
       const kind = isImport ? "import" : isStar ? "export-star" : "re-export";
