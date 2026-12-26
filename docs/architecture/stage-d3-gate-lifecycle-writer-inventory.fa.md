@@ -318,3 +318,26 @@ Still open:
 - The final per-writer matrix for CAS, admission revision, Gate barrier, readback, idempotency, unknown-outcome recovery and tests.
 
 Stage 0 remains **partial**. This addendum is documentation-only and does not authorize implementation, DDL, runtime wiring, Cloudflare resources, deployment or production activation.
+
+
+## 15. Follow-up source call-site and Worker-status scan (2026-12-26)
+
+A further targeted read-only pass inspected the current PR tree at `60267e068c03662363f7248bec89e9da3f084c07`, including the Worker entrypoint, Telegram webhook/commands, failover and credential issuance services, commerce intake/job runner/order transitions, subscription operator transitions, quota projection/usage ingress, Worker infrastructure operations/reconciliation, Worker resource provisioning, deployment/version reconciliation, Data Plane source lifecycle, Relay preparation/orchestration and selected DO modules.
+
+### Confirmed boundaries from this pass
+
+- `src/index.ts` still exposes only the Telegram webhook, the gated Data Plane key-challenge route, health and not-found handling. Its scheduled handler dispatches quota outbox, failover **notification** delivery and Worker infrastructure reconciliation. It does not import the failover decision service, Credential issuance service, commerce job runner, or a customer VLESS/WebSocket route.
+- `src/telegram/webhook.ts` and `src/telegram/wallet-commands.ts` do not contain references to `requestWorkerFailover`, `issueVlessCredential`, `issueNonCommerceVlessCredential` or `startOrderProvisioning` in the inspected source.
+- `src/services/worker-failover.ts` exports `requestWorkerFailover`. Its final D1 batch changes the source Assignment to failed and the target provisioning Assignment to active. The inspected activation batch still does not show an exact Subscription status/admission-revision CAS or a source Assignment generation CAS as a precondition to target activation.
+- `src/services/active-credential-issuance.ts` exports `issueVlessCredential` and `issueNonCommerceVlessCredential`; the actual D1 Credential rotation/insert remains here. Commerce issuance checks the provisioning-job lease token in the guarded batch. This is a local job-ownership guard, not a Gate barrier or admission-revision bump.
+- `src/services/commerce-provisioning-job-runner.ts` claims/retries/completes jobs and verifies that the active Subscription/Assignment/Credential tuple already exists; it is not itself the final activation writer. `commerce-provisioning-intake.ts` creates the pending Subscription/job, while `order-operator-transitions.ts` advances Order state to provisioning.
+- `src/services/subscription-operator-transitions.ts` remains a direct D1 suspension writer: its batch revokes live Assignments, active quota-lease projections and active Credentials before changing Subscription status to suspended. It has no Gate command in the inspected path.
+- Worker resource provisioning, resource reconciliation, deployment, deployment reconciliation, version upload and version reconciliation contain multiple `UPDATE workers` statements. The inspected statements update infrastructure/deployment/version metadata; they are not evidence of writes to Worker health `status`. The exact application-side writer of Worker health `status` remains unlocated in this pass.
+- `src/services/data-plane-source-lifecycle.ts` changes Data Plane source/key status. This remains a separate report-source authorization lifecycle, not evidence of customer Credential or Subscription lifecycle mutation.
+- Quota usage exhaustion remains a migration-trigger side effect, not an observed Gate-aware application handoff in the inspected ingestion/projection path. Stream finalization and Grant settlement remain distinct evidence-bearing accounting transitions.
+
+### Scope limitation and remaining Stage 0 work
+
+This pass is a targeted call-site scan, not a complete import graph. It does **not** establish that the exported failover or Credential issuance services have no internal, manual, test-only, dynamically imported or external caller. The full 93-file source tree and all test/helper SQL writers have not yet been individually mapped to a per-writer matrix. The exact application-side Worker health status writer, final commerce activation caller, all quota-exhaustion handoffs, dynamic SQL and complete test-fixture mutation inventory remain open.
+
+**Checklist update:** the entrypoint/Telegram negative findings and the metadata-vs-health distinction were rechecked at the current PR tree; the failover and Credential writer boundaries were re-read. Stage 0 remains **partial**. No implementation, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment or production activation was performed.
