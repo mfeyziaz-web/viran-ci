@@ -35,3 +35,5 @@ jobs:
         run: node experiments/ast-guard-prototype/probe.mjs
       - name: Run Lifecycle symbol reference audit
         run: node experiments/ast-guard-prototype/symbol-audit.mjs
+      - name: Run positive and negative symbol-audit fixtures
+        run: node experiments/ast-guard-prototype/symbol-audit.test.mjs

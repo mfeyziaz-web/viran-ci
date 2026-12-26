@@ -2,7 +2,7 @@ import path from "node:path";
 import process from "node:process";
 import ts from "@typescript/typescript6";
 
-const root = process.cwd();
+const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
 const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
 if (!configPath) throw new Error("tsconfig.json was not found");
 const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -12,7 +12,7 @@ if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagn
 const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
 const checker = program.getTypeChecker();
 const rootDir = path.resolve(root);
-const allowed = "src/services/data-plane-source-lifecycle.ts";
+const allowed = process.env.AST_GUARD_LIFECYCLE_PATH ?? "src/services/data-plane-source-lifecycle.ts";
 const protectedNames = [
   "beginDataPlaneSourceEnrollment",
   "beginDataPlaneKeyRotation",
@@ -71,9 +71,11 @@ for (const sourceFile of productionFiles) {
     if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
         statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) &&
         resolvesToLifecycleModule(statement.moduleSpecifier.text, sourceFile.fileName)) {
+      const isImport = ts.isImportDeclaration(statement);
       const isStar = ts.isExportDeclaration(statement) && !statement.exportClause;
-      moduleEdges.push({ path: rel, specifier: statement.moduleSpecifier.text, kind: isStar ? "export-star" : ts.isImportDeclaration(statement) ? "import" : "re-export" });
-      if (isStar) addFinding(statement, "module-export-star", "*", statement.moduleSpecifier.text);
+      const kind = isImport ? "import" : isStar ? "export-star" : "re-export";
+      moduleEdges.push({ path: rel, specifier: statement.moduleSpecifier.text, kind });
+      addFinding(statement, `module-${kind}`, "*", statement.moduleSpecifier.text);
     }
   }
   const visit = node => {
@@ -81,16 +83,15 @@ for (const sourceFile of productionFiles) {
       const name = targetNameAt(node);
       if (name) addFinding(node, "protected-symbol-reference", name);
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]) &&
-        resolvesToLifecycleModule(node.arguments[0].text, sourceFile.fileName)) {
-      addFinding(node, "dynamic-import-lifecycle-module", "*", node.arguments[0].text);
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const arg = node.arguments[0];
+      if (!arg || !ts.isStringLiteralLike(arg)) addFinding(node, "unresolved-dynamic-import", "*", "non-literal module specifier");
+      else if (resolvesToLifecycleModule(arg.text, sourceFile.fileName)) addFinding(node, "dynamic-import-lifecycle-module", "*", arg.text);
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
-        node.expression.text === "require" && node.arguments.length === 1 &&
-        ts.isStringLiteralLike(node.arguments[0]) &&
-        resolvesToLifecycleModule(node.arguments[0].text, sourceFile.fileName)) {
-      addFinding(node, "require-lifecycle-module", "*", node.arguments[0].text);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+      const arg = node.arguments[0];
+      if (!arg || !ts.isStringLiteralLike(arg)) addFinding(node, "unresolved-require", "*", "non-literal module specifier");
+      else if (resolvesToLifecycleModule(arg.text, sourceFile.fileName)) addFinding(node, "require-lifecycle-module", "*", arg.text);
     }
     ts.forEachChild(node, visit);
   };
@@ -106,6 +107,6 @@ const summary = {
 };
 console.log(JSON.stringify({ probe: "viran-lifecycle-symbol-reference-audit", typescriptVersion: ts.version, summary, findings }, null, 2));
 if (findings.length) {
-  console.error("Protected Lifecycle symbol/module references were found outside the exact allowlisted module. Review before authorizing any enforcement.");
+  console.error("Protected Lifecycle symbol/module references or unresolved dynamic module paths were found outside the exact allowlisted module.");
   process.exitCode = 4;
 }
