@@ -1233,3 +1233,34 @@ Manifest باید از خروجی واقعی همان زنجیرهٔ Migration �
 - Stage 0 همچنان partial/incomplete باقی می‌ماند.
 
 **مرز ایمنی:** این پاس فقط Source/configuration audit و مستندسازی است. هیچ runtime، Workflow، secret، binding، route، scheduler، Queue، DDL، Migration، Cloudflare resource، deployment یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 38. بررسی فقط‌خواندنی منابع Cloudflare برای یافتن Runtime مربوط به VIRAN (2026-12-26)
+
+### 38.1 محدوده و روش
+
+با دسترسی فقط‌خواندنی، فهرست Accountهای در دسترس، فهرست Worker Scriptها و فهرست D1 Databaseها بررسی شد. هیچ منبعی ایجاد، ویرایش، حذف، deploy یا restart نشد. برای رعایت مرز ایمنی، Workerهایی که نامشان ارتباط روشن با VIRAN نداشت وارد بررسی محتوای Script، Binding یا Schedule نشدند.
+
+### 38.2 Worker Scriptها
+
+- فهرست API در این بررسی شش Worker Script برگرداند.
+- در نام‌های قابل مشاهده، Worker مشخصی با نام `viran` یا نام آشکارا مرتبط با Admission Gate پیدا نشد.
+- یک Script با شناسهٔ نام‌مانند غیرتوصیفی در فهرست وجود داشت؛ به دلیل نامشخص بودن مالکیت/پروژه، محتوای آن، Bindingها و Cron Schedule آن بررسی نشد.
+- در نتیجه، از این فهرست نمی‌توان وجود Runtime فعال VIRAN را تأیید کرد؛ اما نبود آن نیز به‌طور قطعی اثبات نشده است، چون ممکن است نام‌گذاری غیرمستقیم یا منبع خارج از محدودهٔ مشاهده‌شده وجود داشته باشد.
+
+### 38.3 D1 Databaseها
+
+- فهرست API چهار D1 Database برگرداند.
+- تنها نامی که آشکارا به VIRAN شباهت داشت `viran-d1-compat-test` بود؛ API برای آن `num_tables = 0` گزارش کرد.
+- در فهرست بررسی‌شده، Database آشکارا production با نام VIRAN دیده نشد.
+- این نتیجه فقط بر نام‌ها و metadata فهرست API تکیه دارد؛ وجود داده یا Database با نام غیرمرتبط را رد نمی‌کند و جایگزین بررسی دقیق bindingهای Worker شناخته‌شده نیست.
+
+### 38.4 نتیجه و محدودیت
+
+در لحظهٔ این بررسی، هیچ Worker یا D1 آشکارا production و قابل انتساب به VIRAN از روی نام و metadata فهرست‌شده شناسایی نشد. بنابراین:
+- وضعیت استقرار Production برای VIRAN همچنان **تأییدنشده** است؛
+- هیچ Schedule یا Queue خارجی به VIRAN نسبت داده نمی‌شود؛
+- Worker ناشناخته یا منابع پروژه‌های دیگر بدون شناسایی صریح مالکیت بررسی نمی‌شوند؛
+- برای ادامهٔ بررسی runtime، ابتدا باید نام دقیق Worker و Database متعلق به VIRAN از پیکربندی/مالکیت معتبر پروژه مشخص شود.
+
+**مرز ایمنی:** تمام عملیات این بخش GET/list فقط‌خواندنی بود. هیچ تغییری در منابع Cloudflare، پروژه‌های دیگر، Workerها، D1ها، Cronها، Bindingها، Secretها یا Production انجام نشد. این بخش صرفاً مستندسازی ممیزی است و PR108 همچنان Draft/open/unmerged باقی می‌ماند.
