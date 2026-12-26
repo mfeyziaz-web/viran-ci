@@ -555,3 +555,29 @@ This section records direct production-service SQL paths found in the focused so
 ### Updated Stage 0 finding
 
 The focused source trace has now identified concrete Assignment lifecycle writes in Worker failover and concrete multi-table lifecycle writes in Subscription suspension, while leaving the final commerce activation caller and Worker health-status writer unresolved. These paths expose specific future Gate integration requirements; they do not authorize or constitute Gate implementation. The full dynamic/external caller graph, complete fixture/helper SQL inventory, and per-writer CAS/revision/readback/idempotency/unknown-outcome matrix remain open. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 22. Fourth focused fixture audit: bootstrap, schema, source enrollment and usage-ingestion fixtures (2026-12-26)
+
+This pass inspected admin/bootstrap, account registration, D1 schema/migration, Worker identity immutability, Data Plane source enrollment/lifecycle and the large usage-ingestion test file. It is still a focused batch, not a complete scan of all 171 test files or every helper-generated statement.
+
+### 22.1 Bootstrap, registration and migration tests
+
+- `admin-bootstrap-migration.test.ts`, `admin-bootstrap-webhook.test.ts`, `cloudflare-account-registration.test.ts`, `d1-schema.test.ts`, `d1.test.ts` and `production-migration.test.ts` did not expose direct SQL writes to the inspected Worker/Subscription/Assignment/Credential/Quota Lease lifecycle tables in the focused scan. Their scope is bootstrap authorization, account registration, schema contracts and migration behavior.
+
+### 22.2 Worker identity immutability tests
+
+- `worker-cloudflare-resource-identity-immutability.test.ts` directly inserts Worker fixtures and attempts to set/change/clear `cloudflare_worker_id`; it tests identity immutability, not Worker health `status` transitions.
+- `worker-infrastructure-remote-operation-identity-immutability.test.ts` seeds a Worker fixture and tests remote operation identity immutability; it does not demonstrate a health-status writer.
+- `data-plane-source-enrollment-e2e.test.ts` and `data-plane-source-lifecycle.test.ts` seed active Worker rows for Data Plane source enrollment/key lifecycle. Those fixtures do not establish an upstream Worker health transition caller.
+
+### 22.3 Usage-ingestion tests deliberately construct and mutate quota projections
+
+- `data-plane-usage-ingestion.test.ts` creates a pre-existing Subscription, active Worker, active Assignment and `quota_leases` fixture before submitting reports. It directly revokes leases in numerous boundary/negative tests to simulate already-closed or revoked projection states.
+- The same file tests immutability triggers and rejection of forged Grant identity, closure time, reporting-state and reservation-release mutations. These direct statements are test setup/adversarial attempts, not production Grant settlement commands and not evidence that local report ingestion can authoritatively settle a DO Grant.
+- The repeated lease revocation fixture must remain classified separately from production `quota-ledger-outbox-projection.ts` and the Quota Ledger DO authority. Test fixture setup cannot be counted as Gate lifecycle writer coverage.
+- `quota-ledger-provisioning.test.ts` seeds an already-active Subscription before calling the deterministic Quota Ledger provisioning path; it does not test final commerce activation or connection Session/Grant admission.
+
+### Updated bounded test conclusion
+
+This batch adds more explicit classifications for identity fixtures, source enrollment fixtures and direct quota projection setup. It does not resolve the missing Worker health writer or final commerce activation caller. Remaining test/helper inventory and full per-writer Gate/CAS/revision/readback/replay/fencing/unknown-outcome matrix remain open. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
