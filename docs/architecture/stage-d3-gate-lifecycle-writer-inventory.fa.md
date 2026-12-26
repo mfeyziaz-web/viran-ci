@@ -609,3 +609,29 @@ This pass inspected 20 targeted test files covering active credential issuance/r
 ### Updated bounded conclusion
 
 This fifth batch further confirms that several apparently lifecycle-heavy tests construct post-transition tuples or directly synthesize a state for a narrow downstream behavior. Such tests must not be counted as coverage of the production upstream caller, Gate barrier, revision CAS, durable readback or uncertain cross-DO recovery. The exact application-side Worker health writer and final commerce Subscription activation caller remain unidentified in the inspected paths. The full remaining test/helper inventory and complete writer-to-test coverage matrix remain open. Stage 0 is still **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 24. Sixth focused fixture audit: Worker infrastructure, Data Plane keys and customer-edge tests (2026-12-26)
+
+This pass inspected 36 additional test files, emphasizing Worker infrastructure/deployment/version reconciliation, Data Plane source/key lifecycle, VLESS credential/runtime, wallet/Telegram and customer-edge paths. It is not the final exhaustive review of all 171 files.
+
+### 24.1 Worker infrastructure/deployment tests
+
+- `cloudflare-worker-resource-provisioning.test.ts`, `cloudflare-worker-resource-reconciliation.test.ts`, `cloudflare-worker-deployment-reconciliation.test.ts`, `cloudflare-worker-version-reconciliation.test.ts`, `cloudflare-worker-version-upload.test.ts`, `cloudflare-worker-deployment.test.ts`, `worker-infrastructure-operations.test.ts`, `worker-infrastructure-reconciliation-scheduler.test.ts`, `worker-infrastructure-terminal-state.test.ts` and Worker infrastructure audit/identity tests seed Worker rows and exercise remote resource identity, `infrastructure_state`, deployment/version IDs, reconciliation journals and audit-chain behavior.
+- The inspected direct Worker updates in this group target `cloudflare_worker_id`, `infrastructure_state`, deployment/version metadata or other infrastructure identity fields. They do not establish writes to `workers.status` health state. API tests in this batch did not expose direct SQL writes to the targeted lifecycle tables.
+- This reinforces the separation between Cloudflare provisioning/deployment metadata and operational Worker health. A successful infrastructure reconciliation test is not evidence that the production health-state writer or Gate health-fan-out path has been found.
+
+### 24.2 Data Plane key custody/source and VLESS credential tests
+
+- `data-plane-key-custody-lifecycle.test.ts` and the inspected source-key registry/provisioning journal/plan tests concern Data Plane signing-key custody, source registration and provisioning state. Worker rows are seeded as source context; these fixtures do not identify a Worker health writer or customer Subscription activation writer.
+- `vless-credential-issuance.test.ts`, `vless-credential-runtime.test.ts`, `vless-authentication-runtime.test.ts`, `worker-native-vless.test.ts`, `worker-native-vless-authentication.test.ts` and WebSocket handshake/upgrade tests exercise credential/data-plane runtime boundaries; the inspected files did not directly write the targeted D1 commerce lifecycle tables.
+- The VLESS credential tests do not establish the upstream Subscription/Assignment activation caller, nor a durable Admission Gate ticket/Coordinator/Quota Ledger cross-DO transaction.
+
+### 24.3 Wallet, Telegram and remaining API tests in this batch
+
+- Wallet checkout/deposit and Telegram wallet/customer/failover-notification tests in this batch did not directly mutate the targeted Worker, Subscription, Assignment, Credential or `quota_leases` lifecycle tables. They cover wallet/customer/notification boundaries, not final Subscription activation or Worker health writes.
+- Data Plane runtime-secret/signing-key API tests inspected in this batch did not directly write those commerce lifecycle tables.
+
+### Updated bounded conclusion
+
+These 36 additional test files further classify infrastructure-state changes, key custody/source lifecycle and customer-edge behavior as distinct from the missing commerce activation and Worker health writer paths. The 171-file test inventory is not yet exhaustive; remaining Data Plane body/ingress edge tests and other helpers still require systematic closure. The production writer/caller graph and per-writer Gate/CAS/revision/readback/replay/fencing/unknown-outcome matrix remain incomplete. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
