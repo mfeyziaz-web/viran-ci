@@ -127,3 +127,31 @@ This inventory is source-backed but deliberately not declared exhaustive. Before
 ## 8. Safety boundary
 
 This audit is documentation only. It does not authorize implementation, DDL/SQL, migrations, Durable Object classes/bindings/exports, secrets, routes, webhooks, schedulers, Cloudflare resources, deployment, production activation or merge. No unrelated Cloudflare resource may be modified. All PRs remain Draft/open/unmerged.
+
+
+## 9. Follow-up audit — complete migration-chain scan (2026-12-26)
+
+The migration directory at this exact audit tree contains **54 numbered SQL migrations (0001–0054)**. All 54 files were enumerated and scanned for trigger definitions/replacements and direct INSERT/UPDATE/DELETE statements touching the lifecycle tables in scope.
+
+### Final migration-chain findings
+
+- The `trg_worker_terminal_health_fails_assignments` trigger is created in `0001_initial_schema.sql`. The full migration scan found no later DROP/replacement of this trigger. It therefore remains an active direct health→Assignment mutation path in the current schema chain: Worker status entering `unhealthy`, `disabled`, or `deleted` directly fails its provisioning/active/draining Assignments.
+- The legacy `trg_usage_batch_validation_apply` from migration 0001 is explicitly dropped and replaced in migration 0009. The replacement is scoped to `data_plane_stream` leases and can set Subscription status to `exhausted` after validated usage. Do not treat the superseded legacy trigger as an additional current writer.
+- Migration 0009 also defines the DO Grant settlement path and stream finalization path. Grant settlement updates Subscription used/reserved counters and records evidence; stream finalization releases only its own held reservation after its final watermark/evidence guards pass.
+- Migrations 0019 and 0021 replace the quota-lease insert guard/reservation trigger definitions to permit late DO Grant projection and enforce Subscription window constraints. They do not add a separate Subscription lifecycle writer.
+- Migrations 0038–0049 progressively strengthen finalization, quarantine, settlement and reservation-release evidence guards. They constrain quota state transitions; they do not create an Admission Gate or coordinate Gate/Coordinator operations.
+- Migrations 0053 and 0054 add provisioning-job and Credential-issuance-intent guards. They do not establish Gate tickets, admission revisions, or an active Gate barrier.
+- The scan found no later migration adding a direct Worker health writer or an Admission Gate schema/class binding.
+
+**Audit checklist update:** item 1 in §6 (all 54 migrations and trigger replacement order) is complete for this commit tree. Items 2–8 remain open; Stage 0 remains partial.
+
+## 10. Follow-up source trace — provisioning and entrypoint boundary
+
+- `commerce-provisioning-job-runner.ts` only claims/retries/completes the durable job. Its completion predicate reads for an already-active Subscription, active Assignment and matching active Credential; it does not itself create or activate those resources.
+- `commerce-provisioning-intake.ts` creates a `pending_provision` Subscription and a queued job, and advances the Order to `provisioning`. This is not the final activation step.
+- In the inspected `src/index.ts`, the scheduled handler dispatches quota outbox processing, failover notifications and Worker infrastructure reconciliation. It does not dispatch the commerce provisioning job runner, a Subscription expiry handler, or Gate lifecycle work.
+- The inspected public Telegram webhook imports bootstrap and wallet-command handling. It does not expose a customer VLESS/WebSocket route or an Admission Gate RPC route.
+- Consequently, the downstream caller/final activation path for the commerce job runner is **not yet source-proven** from the inspected entrypoint. Do not assume it is scheduled or operational merely because the service module and tests exist. Trace all references and any manual/internal invocation before Gate design is considered implementation-ready.
+- The failover final D1 batch still lacks a visible exact Subscription status/revision CAS and source Assignment generation CAS before target activation; this remains a confirmed race-review item, not an approved implementation change.
+
+**Audit checklist update:** the first-pass trace of the job-runner and Worker entrypoint is complete; full repository-wide caller discovery and exact final activation writer remain open.
