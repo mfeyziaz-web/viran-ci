@@ -273,3 +273,48 @@ Still open:
 - A complete handoff/recovery matrix for every quota exhaustion cause and every lifecycle writer.
 
 Stage 0 remains **partial**. This section records audit findings only; it does not authorize implementation, migrations, runtime wiring, Cloudflare resources or production activation.
+
+
+
+## 14. Follow-up trace — runtime composition and lifecycle test fixtures (2026-12-26)
+
+### 14.1 Relay runtime composition is not route activation
+
+A targeted read of `internal-relay-runtime.ts`, `prepare-and-admit-vless-relay.ts`, `vless-credential-runtime.ts`, `vless-credential-issuance.ts`, and the Worker entrypoint establishes these boundaries:
+
+- `createInternalRelayRuntime` constructs the internal authentication/Coordinator/Ledger dependency composition; it is not itself a public customer route.
+- `prepareAndAdmitVlessRelay` is an exported preparation/admission service. The inspected `src/index.ts` still does not wire a customer VLESS/WebSocket route to it.
+- `vless-credential-issuance.ts` builds credential configuration; it is not the D1 issuance/rotation writer. The actual D1 writer remains `active-credential-issuance.ts`.
+- The public entrypoint exports the existing DO classes and dispatches Telegram, quota outbox, failover notification, infrastructure reconciliation and Data Plane challenge handlers. No Admission Gate class/binding or customer Relay route is present in that entrypoint at this audited SHA.
+
+These are exact entrypoint/composition findings, not proof that no separate deployment, test harness, manual caller or external orchestration exists.
+
+### 14.2 Test and fixture writers observed
+
+A targeted read of lifecycle-related tests found direct SQL setup/mutation patterns that must be separated from production writers in the final inventory:
+
+- `test/worker-failover.test.ts` imports and directly invokes `requestWorkerFailover`; its fixture directly inserts Workers, Subscriptions and Assignments, and later changes Worker status to `unhealthy` in a test scenario.
+- `test/active-credential-issuance.test.ts` directly seeds active Subscription/Worker/Assignment rows and contains a test-only source-Assignment failure plus target-Worker/Assignment setup for failover-related issuance behavior.
+- `test/commerce-provisioning-intake.test.ts` imports `issueVlessCredential` from the active issuance module in a test scenario; the test exercises the service boundary but does not establish a production caller.
+- `test/subscription-operator-transitions.test.ts` directly seeds Subscription, Worker, Assignment, quota lease and Credential rows.
+- `test/data-plane-usage-ingestion.test.ts` directly seeds the lease/Subscription/Worker/Assignment graph and deliberately mutates `quota_leases` through many reporting, revocation, uncertainty, finalization and reservation-release cases. It includes dynamic test SQL mutations; these are test fixtures/assertions, not production lifecycle service entrypoints.
+- `test/prepare-and-admit-vless-relay.test.ts` and `test/relay-admission-orchestrator.test.ts` exercise Relay preparation/admission components without proving a public route is wired.
+
+The tests provide useful service and trigger coverage, but direct fixture SQL can bypass production CAS/Gate paths by design. The final matrix must label every such write as test-only and identify which invariant is tested versus merely seeded.
+
+### 14.3 Stage 0 status
+
+Newly source-proven in this follow-up:
+- Internal Relay runtime composition and exported Relay preparation are separate from customer route wiring.
+- Credential configuration builder is separate from the D1 Credential issuance writer.
+- The listed lifecycle tests directly seed or mutate lifecycle/projection rows; these writes must not be mistaken for production writers.
+- A commerce intake test invokes the Credential issuance service directly, which is test evidence, not proof of the production commerce caller chain.
+
+Still open:
+- A source-wide import/call-site inventory across all 93 source files and test helpers, including dynamic imports, indirect callbacks and manual/external entrypoints.
+- The exact application writer that changes Worker health `status` to terminal values.
+- The complete production caller chain for failover decisions, Credential issuance and final commerce activation.
+- A complete test/fixture SQL writer inventory and per-test mapping to the production invariant it validates.
+- The final per-writer matrix for CAS, admission revision, Gate barrier, readback, idempotency, unknown-outcome recovery and tests.
+
+Stage 0 remains **partial**. This addendum is documentation-only and does not authorize implementation, DDL, runtime wiring, Cloudflare resources, deployment or production activation.
