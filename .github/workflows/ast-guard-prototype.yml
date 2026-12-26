@@ -1,0 +1,33 @@
+name: VIRAN isolated AST Guard prototype
+
+on:
+  push:
+    branches:
+      - "design/data-plane-lifecycle-ast-guard-spec"
+    paths:
+      - "experiments/ast-guard-prototype/**"
+      - ".github/workflows/ast-guard-prototype.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viran-ast-guard-prototype
+  cancel-in-progress: false
+
+jobs:
+  type-resolution-probe:
+    name: TypeScript and D1 versus DO type probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install existing project dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate local test binding types
+        run: npm run cf-typegen
+      - name: Run isolated read-only probe
+        run: node experiments/ast-guard-prototype/probe.mjs
