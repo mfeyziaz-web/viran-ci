@@ -1,6 +1,7 @@
 import path from "node:path";
 import process from "node:process";
-import ts from "typescript";
+import nativeTs from "typescript";
+import ts from "@typescript/typescript6";
 
 const root = process.cwd();
 const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
@@ -76,7 +77,8 @@ const counts = {
 
 console.log(JSON.stringify({
   probe: "viran-ast-guard-type-resolution",
-  typescriptVersion: ts.version,
+  nativeTypescriptVersion: nativeTs.version,
+  compilerApiTypescriptVersion: ts.version,
   nodeVersion: process.version,
   compilerApiAvailable: typeof ts.createProgram === "function" && typeof ts.createCompilerHost === "function",
   counts,
