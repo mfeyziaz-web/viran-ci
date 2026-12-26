@@ -50,7 +50,9 @@ for (const sourceFile of sourceFiles) {
           classification = "d1";
         } else if (/\bSqlStorage\b/.test(descriptor)) {
           classification = "do-sqlite";
-        } else if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+        } else if (type.aliasSymbol || type.getSymbol()) {
+          classification = "other";
+        } else if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) {
           classification = "unresolved";
         } else {
           classification = "other";
