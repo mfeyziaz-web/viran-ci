@@ -1061,3 +1061,40 @@ Stage 0 همچنان **partial / incomplete** است. مرحلهٔ بعدی تک
 **نتیجه:** Stage 0 همچنان **partial / incomplete** است. بخش inventory مستندات اکنون ماتریس واحد دارد، اما closure وابسته به حل callerهای نامشخص، exact catalog manifest و طراحی تست‌های integration Gate است. هیچ تصمیم محصولی جدیدی در این بخش فرض نشده و هیچ G1–G7 تغییر نکرده است.
 
 این تغییر فقط مستندسازی ممیزی است؛ runtime، test implementation، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+## 34. ممیزی دقیق پوشش Catalog در آزمون Migration
+
+### شواهد مستقیم از پیکربندی و آزمون‌ها
+
+- `vitest.config.ts`، فهرست Migrationهای مسیر `migrations/` را با `readD1Migrations` می‌خواند و آن را در binding محلی `PRODUCTION_MIGRATIONS` قرار می‌دهد.
+- `test/apply-migrations.ts` همین فهرست را با `applyD1Migrations` روی `PRODUCTION_MIGRATION_DB` و چند D1 محلی مجزا اعمال می‌کند. بنابراین آزمون، زنجیرهٔ Migration نسخهٔ مخزن را در محیط تست محلی اجرا می‌کند؛ این کار به دیتابیس Production متصل نیست.
+- `test/production-migration.test.ts` نام چند جدول مهم را بررسی می‌کند و برای جدول‌ها، indexها و triggerها فقط حداقل تعداد می‌خواهد: به‌ترتیب 41، 53 و 68. شرط تعداد از نوع `>=` است، نه تطبیق دقیق.
+- همان فایل چند ستون، چند Trigger و بخشی از SQL تعریف جدول/Trigger را با `PRAGMA table_info` و queryهای انتخابی `sqlite_master` بررسی می‌کند.
+- `test/d1-schema.test.ts` نیز مجموعه‌ای انتخابی از جدول‌ها و Triggerها را برای دیتابیس fixture بررسی می‌کند؛ این آزمون، فهرست کامل Production catalog نیست.
+
+### نتیجهٔ محدود و قطعی
+
+آزمون فعلی ثابت می‌کند Migrationهای پیکربندی‌شده روی D1های محلی تست اعمال می‌شوند و مجموعه‌ای از اشیای منتخب و حداقل تعداد اشیا وجود دارد. اما موارد زیر را ثابت نمی‌کند:
+
+1. برابری دقیق نام و نوع تمام اشیای نهایی با یک manifest نسخه‌بندی‌شده؛
+2. برابری متن نهایی DDL/SQL برای تمام جدول‌ها، indexها، Triggerها و Viewها؛
+3. نبود Trigger یا View ناخواسته‌ای که از بررسی‌های انتخابی و شمارش حداقلی عبور کند؛
+4. تطبیق دقیق catalog دیتابیس زندهٔ Cloudflare با catalog مورد انتظار.
+
+پس «اجرای کامل زنجیرهٔ Migration در D1 محلی» انجام می‌شود، اما «تأیید دقیق تمام اشیای Catalog» هنوز انجام نشده است. این دو ادعا نباید یکی تلقی شوند.
+
+### قرارداد پیشنهادی برای بستن شکاف در Stage 0 — فقط طراحی
+
+پیش از هر پیاده‌سازی، manifest باید برای یک نسخهٔ مشخص از زنجیرهٔ Migration و محیط SQLite/D1 مشخص شود و حداقل این موارد را تعیین کند:
+
+- مجموعهٔ مورد انتظار اشیا با فیلدهای `type`, `name`, `tbl_name` و SQL نهایی؛
+- دامنهٔ اشیا: table، index، trigger و view؛
+- رفتار صریح با اشیای داخلی SQLite، autoindexها و جدول ردیابی `d1_migrations`؛ این موارد نباید با فیلتر ضمنی و بدون مستندسازی حذف شوند؛
+- روش canonicalization متن SQL، بدون حذف تفاوت معنایی یا تغییر ترتیب/قیدهایی که بخشی از قرارداد هستند؛
+- fingerprint یا hash نسخهٔ manifest و اتصال آن به نسخه/commit زنجیرهٔ Migration؛
+- assertion شکست‌محور برای هر شیء مفقود، اضافه یا تغییرکرده، به‌جای شمارش حداقلی؛
+- آزمون جداگانهٔ ساختار ستون‌ها، foreign keyها و indexهای مؤثر، در صورتی که صرف متن `sqlite_master` برای اثبات آن‌ها کافی نباشد.
+
+Manifest باید از خروجی واقعی همان زنجیرهٔ Migration در محیط محلی تست تولید و بازبینی شود؛ نباید نام یا SQL مورد انتظار را حدس زد یا صرفاً از روی فایل‌های Migration به‌عنوان catalog نهایی فرض کرد. تا زمان تولید و مقایسهٔ چنین manifestای، این آیتم باز می‌ماند.
+
+**مرز ایمنی:** این بخش فقط ثبت شواهد و قرارداد طراحی است. هیچ Migration، DDL، تست اجرایی، binding، منبع Cloudflare یا دیتابیس Production تغییر نکرده است.
