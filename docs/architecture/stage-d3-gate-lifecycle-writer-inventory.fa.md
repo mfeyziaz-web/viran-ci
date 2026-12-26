@@ -581,3 +581,31 @@ This pass inspected admin/bootstrap, account registration, D1 schema/migration, 
 ### Updated bounded test conclusion
 
 This batch adds more explicit classifications for identity fixtures, source enrollment fixtures and direct quota projection setup. It does not resolve the missing Worker health writer or final commerce activation caller. Remaining test/helper inventory and full per-writer Gate/CAS/revision/readback/replay/fencing/unknown-outcome matrix remain open. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 23. Fifth focused fixture audit: failover, credential resolution and outbox test boundaries (2026-12-26)
+
+This pass inspected 20 targeted test files covering active credential issuance/resolution, commerce intake, operator transitions, failover, outbox dispatch/cleanup/scheduling, Relay orchestration and Quota Ledger DO tests. It is a targeted lifecycle-related batch, not yet a complete inventory of all test files or generated helper SQL.
+
+### 23.1 Failover and credential tests
+
+- `active-credential-issuance.test.ts` seeds an active commerce tuple. Its failover-rotation test directly changes the old Assignment to `failed`, inserts a replacement Worker and an already-active failover Assignment in a test D1 batch, then exercises credential issuance. This validates credential issuance against a changed binding; it does not exercise production failover orchestration, Gate close/drain, revision fencing or cross-DO recovery.
+- `active-credential-resolver.test.ts` seeds an active tuple and directly marks an Assignment failed in a negative/stale-binding scenario. Other direct Worker updates in this file concern endpoint/service metadata, not Worker health. These are resolver fixtures, not the production health writer.
+- `worker-failover.test.ts` begins by disabling existing Worker rows as test isolation, seeds candidate Workers/Subscription/Assignment, exercises the failover service, then directly marks a Worker `unhealthy` near the end of the test to exercise the migration trigger consequence. That final direct health mutation is not evidence of the missing production application-side health writer. The production failover service's Assignment writes remain separately documented in §21.
+- `worker-failover-outbox.test.ts`, `worker-failover-notification-dispatcher.test.ts` and `worker-failover-notification-recipients.test.ts` seed notification/outbox context or test dispatch/recipient authorization; they do not establish the upstream health-state writer or Gate lifecycle barrier.
+
+### 23.2 Commerce and operator fixtures
+
+- `commerce-provisioning-intake.test.ts` helper `prepareJob` directly constructs an already-active Subscription/Worker/Assignment tuple before the provisioning job runner is exercised. This remains a test-fixture boundary, not the production final activation caller.
+- `subscription-operator-transitions.test.ts` seeds the Subscription, Worker, Assignment, quota lease and Credential graph, then exercises the operator transition service. It validates that service boundary but does not demonstrate Gate barrier integration or authoritative DO Grant/Coordinator settlement.
+- `order-operator-transitions.test.ts` tests the Order operator boundary; the inspected test does not directly write the targeted lifecycle tables. It does not identify the final Subscription activation caller.
+
+### 23.3 Outbox, Relay and DO tests
+
+- `quota-ledger-outbox-dispatcher.test.ts` and `quota-outbox-scheduler.test.ts` seed already-active Subscription/Assignment context and test outbox dispatch/scheduling. `quota-outbox-claim-cleanup.test.ts` seeds Subscription context for claim cleanup. These do not independently prove a production activation writer or a Gate admission ticket lifecycle.
+- `connection-admission-saga.test.ts`, `connection-coordinator-do.test.ts`, `connection-coordinator-model.test.ts`, `relay-admission-orchestrator.test.ts`, `relay-terminal-orchestrator.test.ts` and `prepare-and-admit-vless-relay.test.ts` exercise saga/model/orchestrator behavior. The inspected files do not directly mutate the targeted D1 lifecycle tables; their in-memory/double boundaries are not proof of durable Admission Gate, service-identity authorization, D1 revision CAS or cross-DO unknown-outcome recovery.
+- `worker-native-quota-ledger-do.test.ts` operates on the Quota Ledger DO test boundary; its direct private-DO SQLite mutations remain distinct from D1 commerce lifecycle writers and from production Gate commands.
+
+### Updated bounded conclusion
+
+This fifth batch further confirms that several apparently lifecycle-heavy tests construct post-transition tuples or directly synthesize a state for a narrow downstream behavior. Such tests must not be counted as coverage of the production upstream caller, Gate barrier, revision CAS, durable readback or uncertain cross-DO recovery. The exact application-side Worker health writer and final commerce Subscription activation caller remain unidentified in the inspected paths. The full remaining test/helper inventory and complete writer-to-test coverage matrix remain open. Stage 0 is still **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
