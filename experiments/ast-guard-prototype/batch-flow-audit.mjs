@@ -6,7 +6,7 @@ function typeName(checker, node) {
 
 function isPreparedStatement(checker, node) {
   const name = typeName(checker, node);
-  return /\\bD1PreparedStatement\\b/.test(name) && !/\\bany\\b|\\bunknown\\b/.test(name);
+  return /\bD1PreparedStatement\b/.test(name) && !/\bany\b|\bunknown\b/.test(name);
 }
 
 function symbolAt(checker, node) {
@@ -119,7 +119,7 @@ export function analyzeBatchCalls(ts, checker, program, rootDir) {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
           node.expression.name.text === "batch") {
         const receiverType = checker.typeToString(checker.getTypeAtLocation(node.expression.expression), node.expression.expression, 0);
-        if (!/\\bD1Database\\b/.test(receiverType)) {
+        if (!/\bD1Database\b/.test(receiverType)) {
           ts.forEachChild(node, visit);
           return;
         }
