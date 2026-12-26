@@ -793,3 +793,46 @@ DO settlement و stream finalization باید از این دو خانواده ت
 هنوز موارد زیر حل نشده‌اند: caller نهایی تغییر `workers.status`، caller نهایی `pending_provision → active`، inventory کامل helperها و SQL پویا، بررسی schema catalog واقعی پس از اعمال تمام Migrationها، writer matrix کامل با CAS/revision و recovery، و تست‌های اثبات‌کنندهٔ Gate barrier/unknown outcome. بنابراین Stage 0 همچنان **partial / incomplete** است.
 
 این پاس فقط مستندسازی است؛ هیچ Migration، Trigger، runtime، DDL، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 باید Draft/open/unmerged باقی بماند.
+
+## 28. ممیزی جست‌وجوی نویسندگان در تمام 93 فایل Source (2026-12-26)
+
+### 28.1 دامنه
+
+در Commit `d31193085283b3ba2c2f3b31d4c8e5f46ca73f64`، درخت Git دقیقاً **93 فایل TypeScript/TSX/JavaScript/JSX زیر `src/`** داشت. تمام 93 مسیر در batchهای کوچک دریافت و برای SQL mutation مستقیم و وضعیت‌های lifecycle جست‌وجو شدند؛ عبارت‌های مستقیم `UPDATE/INSERT/DELETE/REPLACE` روی `workers`، `subscriptions`، `worker_assignments`، `subscription_credentials` و `quota_leases` و الگوهای status مرتبط بررسی شدند. مسیرهای mutation مهم نیز با بازهٔ کامل SQL/کد خوانده شدند. این یک ممیزی کاملِ جست‌وجوی pattern روی 93 فایل است، نه اثبات نبود SQL پویای ساخته‌شده در helperهای خارجی، کد تولیدشده، یا callerهای بیرون از درخت `src/`.
+
+### 28.2 ماتریس یافته‌های مستقیم Source
+
+| جدول/دامنه | نویسندهٔ پیدا‌شده در Source | وضعیت |
+|---|---|---|
+| `worker_assignments` | `src/services/worker-failover.ts` | مسیر failover، Assignment جایگزین را ایجاد/فعال و Assignment قبلی را failed می‌کند؛ Gate barrier قبل از mutation در مسیر بررسی‌شده وجود ندارد |
+| `subscriptions` | `src/services/subscription-operator-transitions.ts` | تعلیق مستقیم active→suspended؛ Gate close/drain در مسیر بررسی‌شده وجود ندارد |
+| `subscriptions` | `src/services/commerce-provisioning-intake.ts` | فقط ایجاد Subscription با وضعیت `pending_provision`؛ activation نهایی را انجام نمی‌دهد |
+| `subscriptions` | `src/services/commerce-provisioning-job-runner.ts` | active Subscription/Assignment/Credential را بررسی می‌کند تا job را complete کند؛ tuple را ایجاد یا Subscription را active نمی‌کند |
+| `subscriptions` | `src/services/order-operator-transitions.ts` | Order را به `provisioning` می‌برد؛ نویسندهٔ نهایی Subscription activation نیست |
+| `subscriptions` | `src/services/quota-ledger-outbox-projection.ts` | projection رویدادهای Ledger به `quota_leases`؛ Subscription lifecycle status را مستقیماً تغییر نمی‌دهد |
+| `quota_leases` | `src/services/quota-ledger-outbox-projection.ts` | درج/به‌روزرسانی projection و وضعیت reporting/reservation؛ authority نهایی Grant همچنان Quota Ledger DO است |
+| `subscription_credentials` | `src/services/active-credential-issuance.ts` | صدور/فعال‌سازی Credential؛ تغییر Subscription یا Assignment lifecycle نیست |
+| `workers` | Worker infrastructure services/reconciliation | UPDATEهای پیدا‌شده `infrastructure_state`، شناسه‌ها و metadata deployment/version را تغییر می‌دهند؛ در آن‌ها `workers.status` نوشته نمی‌شود |
+| `workers.status` | هیچ writer مستقیم در 93 فایل Source پیدا نشد | caller اپلیکیشنی/dispatcher سلامت Worker unresolved است |
+| `subscriptions: pending_provision → active` | هیچ writer مستقیم در 93 فایل Source پیدا نشد | caller نهایی activation unresolved است |
+
+### 28.3 تفکیک Worker infrastructure operation از health status
+
+در `cloudflare-worker-resource-provisioning.ts`، `cloudflare-worker-deployment.ts`، `cloudflare-worker-version-upload.ts` و سه مسیر reconciliation متناظر، UPDATEهای `workers` روی ستون‌هایی مانند `infrastructure_state`، `cloudflare_worker_id`، `latest_uploaded_version_id`، `active_version_id`، `active_deployment_id`، `workers_dev_enabled` و timestampهای infrastructure هستند. شرط‌هایی مانند `status IN ('provisioning','active')` در WHERE برای eligibility/read guard استفاده می‌شوند؛ ستون health/status به‌روزرسانی نمی‌شود.
+
+در نتیجه، این Source paths caller گمشدهٔ `workers.status → unhealthy/disabled/deleted` نیستند. `src/index.ts` نیز webhook تلگرام، endpoint challenge، health endpoint و schedulerهای quota/outbox، failover notification و infrastructure reconciliation را dispatch می‌کند؛ در مسیر scheduled آن، dispatcher مشخصی برای Worker health monitoring/writing دیده نشد.
+
+### 28.4 مسیرهای قطعی و مرزهای تست
+
+- Failover، Subscription suspension و usage exhaustion سه خانوادهٔ مستقل‌اند و نباید با یک writer واحد یا با projectionهای quota ادغام شوند.
+- تست‌های موجود برای failover، notification، suspension، credential issuance و usage accounting، مرزهای سرویس و fixtureها را پوشش می‌دهند؛ اما از آن‌ها نمی‌توان وجود production health writer، activation caller، Admission Gate ticket drain یا cross-DO unknown-outcome recovery را نتیجه گرفت.
+- Trigger سلامت Worker در Migration، Assignmentها را پس از terminal health status failed می‌کند؛ اما در 93 فایل Source آغازکنندهٔ آن UPDATE پیدا نشد. بنابراین فعلاً حتی callerی که باید G5 orchestration را اجرا کند در درخت Source حاضر/قابل‌شناسایی نیست.
+- هیچ Source writer برای `pending_provision → active` پیدا نشد؛ تست‌هایی که Subscription active را seed می‌کنند یا job runner که active tuple را می‌خواند، جایگزین caller تولیدی نیستند.
+
+### 28.5 نتیجهٔ Source sweep
+
+در محدودهٔ 93 فایل موجود، دو caller مهم همچنان unresolved هستند: (1) writer/dispatcher تغییر سلامت Worker، و (2) caller نهایی فعال‌سازی اولیهٔ Subscription. دو writer موجود و مستقیم که Gate barrier ندارند نیز روشن‌اند: failover Assignment transition و Subscription suspension. Usage Stream exhaustion نویسندهٔ ضمنی Migration است که به هماهنگی Gate/revision نیاز دارد.
+
+Stage 0 همچنان **partial / incomplete** است. پیش از هر implementation readiness باید callerهای مفقود مشخص یا صریحاً به‌عنوان قابلیت موجود-نیست ثبت شوند، همهٔ lifecycle writerها و triggerها در یک matrix نهایی با revision/CAS، command identity، fencing، readback، idempotency و unknown-outcome recovery قرار گیرند و تست‌های واقعی Gate barrier اضافه شوند.
+
+این پاس فقط مستندسازی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
