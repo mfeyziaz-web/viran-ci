@@ -155,3 +155,47 @@ The migration directory at this exact audit tree contains **54 numbered SQL migr
 - The failover final D1 batch still lacks a visible exact Subscription status/revision CAS and source Assignment generation CAS before target activation; this remains a confirmed race-review item, not an approved implementation change.
 
 **Audit checklist update:** the first-pass trace of the job-runner and Worker entrypoint is complete; full repository-wide caller discovery and exact final activation writer remain open.
+
+
+## 11. Follow-up source-tree scan — D1 SQL writers and call graph boundary
+
+The audited commit tree contains 93 TypeScript/JavaScript source files under `src/`. A targeted scan was performed across the Worker entrypoint, Telegram webhook, Relay/DO modules, commerce, credential, quota, failover, usage-ingestion and Cloudflare Worker lifecycle services. This is a targeted scan, not yet a proof that every source file and every dynamic SQL construction has been exhausted.
+
+### Direct D1 write sites confirmed in the inspected source
+
+| File | Direct SQL effect found | Classification / remaining check |
+|---|---|---|
+| `src/services/subscription-operator-transitions.ts` | Updates live `worker_assignments`, active `quota_leases`, active `subscription_credentials`, then `subscriptions`. | Confirmed Subscription suspension batch; Gate-first conversion and DO evidence remain required. |
+| `src/services/worker-failover.ts` | Inserts target `worker_assignments`; updates source Assignment to failed and target to active. | Confirmed failover lifecycle writer; exact Subscription revision/source generation CAS gap remains. |
+| `src/services/active-credential-issuance.ts` | Revokes/rotates active `subscription_credentials` and inserts replacement Credential. | Confirmed credential lifecycle writer; caller and Gate/revision integration still need full call graph proof. |
+| `src/services/quota-ledger-outbox-projection.ts` | Inserts/updates `quota_leases` for Grant issue/settlement/uncertain/revocation projection. | Projection only; not authoritative DO settlement or Coordinator slot closure. |
+| `src/services/cloudflare-worker-resource-provisioning.ts`, `cloudflare-worker-resource-reconciliation.ts`, `cloudflare-worker-deployment.ts`, `cloudflare-worker-deployment-reconciliation.ts`, `cloudflare-worker-version-upload.ts`, `cloudflare-worker-version-reconciliation.ts` | Update `workers` metadata and provisioning/deployment/version state. | Inspected statements concern infrastructure metadata; they must not be counted as Worker health `status` changes. Verify exact columns in the final matrix. |
+
+The targeted scan did not find direct SQL writes to the five target tables in the inspected Relay orchestration/DO source files; those modules call D1-facing services and DO interfaces, so their state effects must be traced at those boundaries rather than assumed absent.
+
+### Runtime entrypoint and unresolved service callers
+
+- `src/index.ts` exports Quota Ledger, Provisioner Replay and Connection Coordinator DO classes. Its imported runtime handlers are Telegram webhook, quota outbox scheduler, Worker failover notification dispatcher, Worker infrastructure reconciliation scheduler and Data Plane provisioner challenge handler.
+- `src/telegram/webhook.ts` imports admin bootstrap and wallet-command handling. It does not import the Subscription operator transition, commerce provisioning job runner, active Credential issuance, Worker failover service, or Relay preparation service.
+- `prepare-and-admit-vless-relay.ts` and its Relay/DO support modules exist in source, but the inspected `src/index.ts` does not wire a customer VLESS/WebSocket route or invoke this preparation service. The actual runtime activation boundary therefore remains unproven from the deployed Worker entrypoint.
+- `commerce-provisioning-job-runner.ts` exports claim/complete/retry operations for the durable job table. The inspected entrypoint does not dispatch it, and the runner's completion check expects Subscription, Assignment and Credential to already be active. The actual service/caller responsible for final activation remains unresolved.
+- `active-credential-issuance.ts` contains the Credential D1 write batch, but the inspected entrypoint and Telegram webhook do not call it. Full import/caller tracing is still needed before treating issuance as an operational runtime path.
+- Worker failover notifications are dispatched by the scheduled handler; this is notification delivery, not proof that the failover decision service itself is scheduled or invoked by that handler.
+- Data Plane usage ingestion is exposed through its ingress handler; its quota effects flow through the SQL migration triggers and quota projection/settlement paths. It is not a direct application-level `UPDATE subscriptions` writer in the inspected TypeScript.
+
+### Stage 0 status adjustment
+
+Completed:
+1. Full 54-migration trigger/replacement scan at the audited tree.
+2. Targeted source scan identifying the principal direct D1 writers above.
+3. Initial runtime entrypoint and Telegram webhook import/dispatch trace.
+4. Confirmation that the commerce job runner and Relay preparation path are not wired by the inspected main entrypoint.
+
+Still open:
+1. Exhaustive import/caller search for every lifecycle writer and helper across all 93 source files and tests.
+2. Exact final activation path for commerce provisioning and Credential issuance (including whether any operator/manual path invokes them).
+3. Complete per-writer matrix including CAS, revision bump, Gate barrier, readback, idempotency, unknown-outcome recovery and tests.
+4. Exact Worker health `status` writer proof and all quota exhaustion modes/caller handoffs.
+5. Dynamic SQL, helper-generated SQL and test-only writer inventory.
+
+Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource or production change is authorized by this audit.
