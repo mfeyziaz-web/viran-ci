@@ -8,8 +8,8 @@ function combine(left, right, fn) {
 }
 
 function safePredicateFragment(value) {
-  if (typeof value !== "string" || !/^[\\w\\s?=<>!(),.]+$/.test(value)) return false;
-  return !/\\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|WITH|SELECT|FROM|INTO|TABLE|PRAGMA|ATTACH|DETACH|VACUUM)\\b/i.test(value);
+  if (typeof value !== "string" || !/^[\w\s?=<>!(),.]+$/.test(value)) return false;
+  return !/\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|WITH|SELECT|FROM|INTO|TABLE|PRAGMA|ATTACH|DETACH|VACUUM)\b/i.test(value);
 }
 
 function expressionBody(ts, declaration) {
