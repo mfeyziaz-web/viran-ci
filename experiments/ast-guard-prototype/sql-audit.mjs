@@ -2,6 +2,7 @@ import path from "node:path";
 import process from "node:process";
 import ts from "@typescript/typescript6";
 import { analyzeSql } from "./sql-parser.mjs";
+import { resolveStaticStrings } from "./static-sql.mjs";
 
 const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
 const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
@@ -39,11 +40,13 @@ function receiverClass(receiver) {
   return "other";
 }
 
-function staticSqlArgument(arg) {
+function staticSqlArguments(arg) {
   if (!arg) return { ok: false, reason: "missing SQL argument" };
-  if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) return { ok: true, sql: arg.text };
-  if (ts.isTemplateExpression(arg)) return { ok: false, reason: "template interpolation is not statically proven safe" };
-  return { ok: false, reason: "SQL expression is not a static string literal" };
+  const values = resolveStaticStrings(ts, checker, arg);
+  if (!values || values.length === 0 || values.length > 32) {
+    return { ok: false, reason: "SQL expression cannot be resolved to a bounded set of static strings" };
+  }
+  return { ok: true, sqlValues: [...new Set(values)] };
 }
 
 for (const sourceFile of productionFiles) {
@@ -61,18 +64,22 @@ for (const sourceFile of productionFiles) {
           if (method !== "batch") {
             const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
             const add = (rule, detail) => findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule, detail });
-            const arg = staticSqlArgument(node.arguments[0]);
+            const arg = staticSqlArguments(node.arguments[0]);
             if (!arg.ok) {
               counts.dynamicSql++;
               add("D1_SQL_DYNAMIC_UNRESOLVED", arg.reason);
             } else {
-              let statements;
-              try { statements = analyzeSql(arg.sql); }
-              catch (error) {
-                counts.unsupportedSql++;
-                add("D1_SQL_TOKENIZATION_FAILED", error.message);
-                statements = [];
+              let statements = [];
+              let tokenizationFailed = false;
+              for (const sql of arg.sqlValues) {
+                try { statements.push(...analyzeSql(sql)); }
+                catch (error) {
+                  tokenizationFailed = true;
+                  counts.unsupportedSql++;
+                  add("D1_SQL_TOKENIZATION_FAILED", error.message);
+                }
               }
+              if (tokenizationFailed) add("D1_SQL_TOKENIZATION_INCOMPLETE", "a bounded SQL alternative could not be tokenized");
               for (const statement of statements) {
                 if (statement.kind === "empty") continue;
                 counts.sqlStatements++;
