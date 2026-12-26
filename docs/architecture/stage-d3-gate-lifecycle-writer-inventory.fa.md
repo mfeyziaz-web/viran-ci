@@ -341,3 +341,49 @@ A further targeted read-only pass inspected the current PR tree at `60267e068c03
 This pass is a targeted call-site scan, not a complete import graph. It does **not** establish that the exported failover or Credential issuance services have no internal, manual, test-only, dynamically imported or external caller. The full 93-file source tree and all test/helper SQL writers have not yet been individually mapped to a per-writer matrix. The exact application-side Worker health status writer, final commerce activation caller, all quota-exhaustion handoffs, dynamic SQL and complete test-fixture mutation inventory remain open.
 
 **Checklist update:** the entrypoint/Telegram negative findings and the metadata-vs-health distinction were rechecked at the current PR tree; the failover and Credential writer boundaries were re-read. Stage 0 remains **partial**. No implementation, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment or production activation was performed.
+
+
+
+## 16. Source-wide lifecycle symbol/DML scan and trigger handoff review (2026-12-26)
+
+A repository-tree enumeration at the PR head `2ded5f99a0b17901c8fe6ac39a253db45c72eb74` found 93 production `src/**/*.ts(x)/js(x)` files. Each source file was fetched at that exact commit and checked for the lifecycle service symbols and direct lifecycle DML patterns; the high-signal writer modules and all matching `UPDATE workers` statements were then read with surrounding context. This expands the earlier targeted scan, but is not a full semantic call graph or proof against reflection, dynamic imports, runtime composition outside this tree, or external/manual callers.
+
+### 16.1 Production source call-site results
+
+- `requestWorkerFailover`: the only production-source occurrence is its exported definition in `src/services/worker-failover.ts`. The inspected `src/index.ts`, Telegram webhook/commands and scheduled composition do not import or dispatch it. The direct invocation found is in `test/worker-failover.test.ts`.
+- `issueVlessCredential` and `issueNonCommerceVlessCredential`: the exported definitions and internal implementation are in `src/services/active-credential-issuance.ts`. No production-source caller/import was found in the 93-file scan. `src/services/vless-credential-issuance.ts` contains a comment identifying the active issuance service as sole D1 writer, not a call. Direct service calls occur in tests, including `test/active-credential-issuance.test.ts` and `test/commerce-provisioning-intake.test.ts`.
+- `startOrderProvisioning`: the exported function is in `src/services/order-operator-transitions.ts`; no caller/import was found elsewhere in production source. Its inspected D1 transition advances an eligible Order from paid to provisioning; it does not activate the final Subscription/Assignment/Credential tuple.
+- `src/services/commerce-provisioning-job-runner.ts` remains a job claim/retry/completion and active-tuple verification path, not a discovered final activation caller.
+- The source-wide scan did not discover a production composition path from Telegram, HTTP entrypoint or scheduled dispatch to these exported failover, Credential issuance or order-provisioning functions. This is a repository-source finding, not a guarantee that no out-of-repository/manual invocation exists.
+
+### 16.2 Worker health versus infrastructure writes
+
+- All production-source `UPDATE workers` statements found in this scan are in Worker resource provisioning/reconciliation, deployment/reconciliation and version upload/reconciliation modules. The inspected assignments update `infrastructure_state`, Cloudflare resource/deployment/version identifiers, infrastructure timestamps and related metadata; they do not update Worker health `status`.
+- No production-source `UPDATE workers SET status` health transition was located in the 93-file scan.
+- `test/worker-failover.test.ts` does directly change Worker health status to `disabled` during fixture setup and to `unhealthy` in a replay test. These are test mutations, not a production health writer.
+- Therefore the exact application-side Worker health writer and its caller remain unlocated. The existing migration health trigger remains a separate database-side Assignment consequence and does not identify the application command that changes Worker health.
+
+### 16.3 Quota exhaustion and test-only writers
+
+- Migration `0001_initial_schema.sql` defines the validated usage-batch trigger path that updates Subscription usage/reservation and can transition Subscription status to `exhausted`; migration `0009_quota_unified_reservation_v3.sql` replaces/refines the stream path and also defines `trg_quota_do_settlement_apply` for authoritative Grant settlement. The v3 stream usage trigger and Grant-settlement trigger are D1 side effects; no Gate-aware application handoff was found in the inspected ingestion/projection source.
+- These accounting triggers must remain distinct from Admission Gate closure, Grant settlement evidence and Coordinator capacity release. A Subscription becoming `exhausted` by trigger does not itself demonstrate that its Admission Gate has been closed or that existing connections have been handled.
+- The repository tree contains 171 files under `test/` with TypeScript/JavaScript/SQL extensions. This pass re-read the lifecycle-focused tests `worker-failover`, `active-credential-issuance`, `vless-credential-issuance`, `order-operator-transitions`, `subscription-operator-transitions`, `commerce-provisioning-intake`, `production-migration`, `d1-schema`, `data-plane-usage-ingestion` and `worker-infrastructure-terminal-state`, plus the two SQL migration fixtures. It confirms test-only direct mutations such as Worker status changes, manual Subscription activation and seeded lifecycle/projection rows. It does not yet enumerate every SQL statement or helper-generated mutation across all 171 test files.
+
+### 16.4 Updated Stage 0 status
+
+Completed in this pass:
+- Enumerated and fetched all 93 production source files at the recorded PR head.
+- Checked the specified exported lifecycle symbols across the source tree and found no other production-source call sites for the failover decision, Credential issuance or Order provisioning functions.
+- Re-read every production `UPDATE workers` occurrence found by the scan and separated infrastructure metadata updates from health status.
+- Reconfirmed the two principal D1 quota exhaustion trigger families and the absence of an observed Gate-aware application handoff in the inspected paths.
+- Re-read a focused set of lifecycle tests and recorded the test-only direct mutation examples above.
+
+Still open; Stage 0 is **not complete**:
+- Exact application-side Worker health status writer and its caller.
+- Final production commerce activation caller and any out-of-tree/manual dispatch path.
+- Full semantic import/callback graph, including dynamic or indirect dispatch and external callers.
+- Complete SQL/fixture/helper mutation inventory across all 171 test files, with each mutation mapped to the invariant it tests.
+- Complete per-writer matrix covering lifecycle columns, direct versus trigger effects, CAS/generation and admission-revision guards, Gate barrier, readback, idempotency, uncertain-outcome recovery and tests.
+- Cause-specific existing-connection behavior and unresolved numeric Grant policy remain separate open product decisions; this audit does not decide them.
+
+Documentation only. No runtime, SQL/DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
