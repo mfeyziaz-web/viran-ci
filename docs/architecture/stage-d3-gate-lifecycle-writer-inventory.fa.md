@@ -994,3 +994,70 @@ VIRAN از قبل اجزای واقعی مهمی برای Saga، Coordinator و 
 Stage 0 همچنان **partial / incomplete** است. مرحلهٔ بعدی تکمیل writer matrix واحد و سپس طرح تست integration برای ترتیب G3/G4/G5/G6/G7 است؛ این مرحله هنوز مجوز implementation یا تغییر قراردادهای مصوب نیست.
 
 این پاس فقط مستندسازی ممیزی است؛ هیچ runtime، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 32. ماتریس یکپارچهٔ نویسندگان چرخهٔ عمر و Gate barrier (2026-12-26)
+
+این ماتریس، یافته‌های Source، Migration و تست را در یک محل جمع می‌کند. «نامشخص» یعنی در محدودهٔ بررسی‌شده شاهد کافی پیدا نشده است؛ نه اینکه قطعاً هیچ caller یا مسیر خارجی وجود ندارد.
+
+| موجودیت/ستون‌های اثرپذیر | نویسنده و نوع | caller/ورودی قابل‌ردیابی | پیش‌شرط/CAS فعلی | Gate و revision موردنیاز | readback، idempotency و بازیابی موجود |
+|---|---|---|---|---|---|
+| `workers.status` | نویسندهٔ مستقیم در Source پیدا نشد؛ Trigger پس از تغییر health، Assignmentها را fail می‌کند | health writer/caller نامشخص؛ failover فقط health را می‌خواند | Trigger بر status نهایی Worker اجرا می‌شود؛ مسیر تولیدکنندهٔ آن نامشخص | G5: intent پایدار Worker، fan-out برای هر Subscription، close Gate و drain ticket پیش از Assignment terminal | تست Trigger وجود دارد؛ caller سلامت و recovery orchestration اثبات نشده |
+| `worker_assignments.status` | `worker-failover.ts`؛ D1 batch، source active/draining→failed و target provisioning→active؛ همچنین Worker health Trigger | `requestWorkerFailover` شناخته شده؛ health writer نامشخص | شرط status/ID در batch وجود دارد، اما CAS دقیق Subscription revision و source generation پیش از target activation دیده نشد | G5 برای هر Subscription متأثر؛ Gate close/ticket resolution قبل از هر terminal/activation write؛ revision binding و fencing | failover replay و capacity تست شده؛ Gate barrier و cross-DO unknown recovery نشده |
+| `subscriptions.status` تعلیق | `subscription-operator-transitions.ts`؛ D1 batch active→suspended | operator transition service؛ مسیر ورودی کامل در این ممیزی exhaust نشده | permission/current-status و idempotency key؛ D1 batch اتمیک | G4: close Gate، resolve/drain ticketها، توقف روی outcome نامعلوم، سپس guarded D1 mutation و readback | تست permission، audit، replay/conflict دارد؛ Gate/readback چند DO ندارد |
+| `subscriptions.status` exhaustion | Trigger نهایی `trg_usage_batch_validation_apply` در مسیر Data Plane usage | usage batch validation؛ ورودی از Data Plane | validation/receipt و Triggerهای quota؛ Gate check در همان مسیر دیده نشد | تغییر authorization باید با G2 revision و G4 barrier هماهنگ شود؛ روش handoff میان accounting transaction و Gate هنوز طراحی نشده | تست quota/usage وجود دارد؛ ترتیب Gate-first و unknown recovery اثبات نشده |
+| `subscriptions.used_bytes/reserved_bytes` و `quota_leases` | Quota Ledger outbox projection و Triggerهای migration؛ projection/accounting | Quota Ledger Outbox dispatcher و Data Plane usage path | inbox identity/hash، outbox claim و evidence guards | به‌خودی‌خود writer admission authorization نیست؛ exhaustion ناشی از quota باید مسیر جداگانهٔ Gate داشته باشد | Outbox replay و settlement evidence تست شده؛ D1 projection هرگز به‌تنهایی Grant settlement یا Coordinator close نیست |
+| `subscription_credentials` active/revoked | `active-credential-issuance.ts` و operator suspension؛ D1 batch/guards | Credential issuance service؛ callerهای نهایی باید در caller sweep بسته شوند | binding به Assignment/Worker و idempotent issuance metadata/guard | Credential rotation/revocation تحت G2 revision و G4 Gate barrier؛ اتصال‌های موجود مطابق G6 جدا مدیریت شوند | تست issuance/guard وجود دارد؛ Gate revision/barrier در این مسیر اثبات نشده |
+| Subscription pending provisioning | `commerce-provisioning-intake.ts`؛ INSERT با `pending_provision` و job | commerce intake از Outbox | deterministic identity/job idempotency | Gate projection/revision باید پیش از باز شدن admission در activation آینده آماده شود؛ pending به‌تنهایی مجوز admission نیست | تست intake/job وجود دارد؛ final activation caller در 93 فایل Source شناسایی نشد |
+| Subscription activation | writer نهایی pending_provision→active در Source شناسایی نشد | downstream/manual/external caller نامشخص؛ job runner فقط tuple فعال را می‌خواند | پیش‌شرط نهایی و CAS نامشخص | G1/G2 bootstrap و revision، سپس admission فقط پس از تکمیل G3/Gate | activation runtime و تست caller آن اثبات نشده |
+| Subscription cancellation | writer/operator function در Source شناسایی نشد | caller نامشخص | semantics و CAS نامشخص | در صورت اضافه‌شدن، G4 barrier و رفتار اتصال‌های موجود باید طبق علت cancellation مشخص شود | implementation و تست اجرایی پیدا نشد |
+| Subscription expiry | writer/scheduler در Source/entrypoint شناسایی نشد | scheduled handler فعلی فقط quota outbox، failover notification و infra reconciliation را dispatch می‌کند | deadline/clock/caller نامشخص | در صورت اضافه‌شدن، G4 barrier و policy علت‌محور لازم است | implementation و expiry scheduler اثبات نشده |
+| Reactivation | Migration 0004 guard دارد؛ production caller در Source شناسایی نشد | caller نامشخص | DB readiness guard موجود؛ orchestration caller نامشخص | Gate/revision باید قبل از admission مجدد برقرار شود | guard تست/مهاجرت دارد؛ caller اجرایی Gate-aware اثبات نشده |
+| Assignment capacity reservations | SQL Triggerهای terminal Assignment و failover | Triggerها پس از Assignment transition | ظرفیت measured/commitment و evidence/guardهای مربوط | ظرفیت Worker با slot اتصال یا Grant یکی نیست؛ Gate barrier باید قبل از Assignment terminal transition انجام شود | ظرفیت و failover تست شده؛ release ظرفیت، release Coordinator/Quota نیست |
+| Coordinator connection slots | ConnectionCoordinatorDO؛ فرمان‌های reserve/activate/revoke/close/abort | Saga و Relay orchestration | command ID، payload hash، fencing token و close/abort evidence | Gate باید پیش از reserve و پیش از شروع Relay در G3 ticket معتبر بدهد؛ G6 terminal lifecycle جداست | SQLite DO serialization/replay/eviction/close evidence تست شده؛ Gate integration ندارد |
+| Quota Session/Grant | QuotaLedgerDO؛ session/grant/settlement/uncertain | Saga، Relay و Outbox | شناسه‌ها، Grant lease، report identity و evidence | Gate باید پیش از Session/Grant مجوز revision-bound بدهد؛ Gate close به‌تنهایی settlement نیست | SQLite DO persistence، uncertain، late report، partial Grant و Outbox recovery تست شده |
+
+### 32.1 قواعد خواندن ماتریس
+
+1. **D1 status guard با Gate barrier برابر نیست.** Trigger می‌تواند transition نامعتبر را رد کند، اما نمی‌تواند Gate DO را ببندد یا ticketهای قبلی را drain کند.
+2. **Assignment capacity release با connection slot release برابر نیست.** این‌ها دو منبع ظرفیت مستقل‌اند.
+3. **Quota lease projection با Grant authority برابر نیست.** حتی `revoked` شدن projection، evidence settlement یا مجوز release نیست.
+4. **وجود service module یا تست fixture با caller تولیدی برابر نیست.** activation، health ingestion، cancellation، expiry و reactivation تا یافتن caller واقعی unresolved می‌مانند.
+5. هر writer باید در implementation آینده، command identity ثابت، payload hash، current-state predicate، revision/fencing، authoritative readback و recovery نتیجهٔ نامعلوم را به‌صورت مستقل مشخص کند؛ هیچ یک از این موارد نباید با حدس یا timeout تکمیل شود.
+
+## 33. بررسی دقیق‌تر پوشش Migration catalog و وضعیت Stage 0 (2026-12-26)
+
+### 33.1 آنچه تست فعلی واقعاً اجرا می‌کند
+
+- `test/apply-migrations.ts` با `applyD1Migrations`، آرایهٔ Migrationهای `migrations/` را روی D1های محلی مجزا از جمله `PRODUCTION_MIGRATION_DB` اعمال می‌کند.
+- `test/production-migration.test.ts` وجود جدول‌های منتخب، ستون‌ها، Triggerهای منتخب و حداقل تعداد objectها را assert می‌کند: حداقل 41 table، حداقل 53 index و حداقل 68 trigger.
+- تست‌ها Triggerهای مهم health/failover/capacity و Subscription guards را با نام مشخص بررسی می‌کنند.
+
+### 33.2 چیزی که هنوز اثبات نمی‌شود
+
+تست فعلی خروجی کامل `sqlite_master` را به manifest نسخه‌دار و exact مقایسه نمی‌کند؛ بنابراین:
+- exact مجموعهٔ تمام table/index/trigger/viewها و SQL تعریف آن‌ها به‌عنوان snapshot مورد انتظار assert نشده؛
+- نبود object legacy یا Trigger ناخواسته فقط با minimum count ثابت نمی‌شود؛
+- تطابق دقیق catalog بعد از اجرای زنجیرهٔ کامل با فهرست مستقل مورد انتظار هنوز اثبات نشده است.
+
+در نتیجه، می‌توان گفت زنجیرهٔ 54 Migration در تست محلی اجرا می‌شود و objectهای منتخب/حداقل شمار آن‌ها بررسی می‌شوند؛ اما نباید ادعا کرد full exact `sqlite_master` catalog verification قبلاً انجام شده است. این کار یک gap تست/ممیزی باقی‌مانده است، نه مجوز تغییر Schema یا اجرای Migration روی Cloudflare.
+
+### 33.3 چک‌لیست نهایی Stage 0
+
+| مورد | وضعیت |
+|---|---|
+| Sweep تمام 54 Migration و ترتیب replacement Triggerها | تکمیل‌شده برای commit audit |
+| Sweep الگوهای مستقیم lifecycle در 93 فایل Source | تکمیل‌شده به‌صورت pattern sweep؛ dynamic/external callerها محدودیت دارند |
+| بررسی هدفمند تست‌های failover/suspend/Outbox | تکمیل‌شده |
+| بررسی Saga/Relay/Coordinator/Quota DO test boundaries | تکمیل‌شده |
+| ماتریس یکپارچهٔ writer، caller، CAS و Gate | این بخش مستند شد؛ callerهای unresolved همچنان بازند |
+| exact SQLite catalog manifest | باز |
+| caller نهایی Worker health writer | باز |
+| caller نهایی Subscription activation | باز |
+| cancellation/expiry/reactivation production paths | باز |
+| integration test برای Gate ticket/revision/barrier و G7 RPC | باز؛ Gate هنوز implementation ندارد |
+| recovery end-to-end میان Gate/D1/Coordinator/Quota Ledger | باز |
+
+**نتیجه:** Stage 0 همچنان **partial / incomplete** است. بخش inventory مستندات اکنون ماتریس واحد دارد، اما closure وابسته به حل callerهای نامشخص، exact catalog manifest و طراحی تست‌های integration Gate است. هیچ تصمیم محصولی جدیدی در این بخش فرض نشده و هیچ G1–G7 تغییر نکرده است.
+
+این تغییر فقط مستندسازی ممیزی است؛ runtime، test implementation، DDL، migration، binding، route، secret، scheduler، Cloudflare resource، deployment یا production activation تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
