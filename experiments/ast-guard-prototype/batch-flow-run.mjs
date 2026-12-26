@@ -12,7 +12,7 @@ const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dir
 if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
 const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
 const result = analyzeBatchCalls(ts, program.getTypeChecker(), program, root);
-console.log(JSON.stringify({ probe: "viran-d1-batch-statement-flow", typescriptVersion: ts.version, ...result }, null, 2));
+console.log(JSON.stringify({ probe: "viran-d1-batch-statement-flow", typescriptVersion: ts.version, expectedInventoryFromTypeProbe: 21, ...result }, null, 2));
 if (result.unresolvedBatchCalls > 0 || result.findings.length > 0) {
   console.error("D1.batch statement flow contains unresolved or unsupported paths.");
   process.exitCode = 6;
