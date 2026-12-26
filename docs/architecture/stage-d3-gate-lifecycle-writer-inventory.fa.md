@@ -455,3 +455,28 @@ A further focused read examined the lifecycle-sensitive portions of `test/commer
 The focused fixtures reinforce an important coverage limit: several tests intentionally construct the post-transition state needed by the unit under test. Passing those tests must not be interpreted as evidence that the upstream production transition, Gate barrier, admission-revision CAS, or cross-DO recovery path is implemented.
 
 This pass adds exact fixture semantics but does **not** complete the 171-file test inventory. The remaining work is to classify the other test files and shared helpers for direct SQL, generated SQL, helper-mediated mutations and the specific production invariant each test actually exercises. Stage 0 remains **partial**. Documentation only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge.
+
+
+## 19. Follow-up Durable Object and quota-provisioning test boundary audit (2026-12-26; PR head `7f6da07768b9ef6433ac8a909d8dda135868b3c3`)
+
+A second focused test batch inspected `connection-coordinator-do.test.ts`, `worker-native-quota-ledger-do.test.ts`, `quota-ledger-provisioning.test.ts`, `relay-terminal-orchestrator.test.ts`, `connection-admission-saga.test.ts`, `data-plane-source-lifecycle.test.ts`, `worker-native-vless.test.ts` and `vless-credential-runtime.test.ts`.
+
+### Confirmed test classifications
+
+- **Quota Ledger DO storage-corruption tests:** `worker-native-quota-ledger-do.test.ts` directly mutates the Durable Object's own SQLite storage to synthesize a legacy multi-open-Grant state, forged outbox event type, or orphan Grant. These are intentional adversarial/corruption fixtures for DO structural validation and close-session uncertainty behavior. They are not D1 `quota_leases` writers and not production service commands.
+- **Quota Ledger provisioning test:** `quota-ledger-provisioning.test.ts` directly seeds the commerce graph, including a Subscription row, then invokes `provisionQuotaLedger` and verifies the deterministic DO/registry state. This tests ledger bootstrap/provisioning, not connection Session/Grant admission and not final Subscription/Assignment activation.
+- **Connection Coordinator / Relay tests:** the inspected Coordinator DO, admission saga and terminal orchestrator tests exercise their service/DO interfaces; no direct D1 lifecycle-table SQL mutation was found by the targeted SQL-pattern scan in these files. Absence of such a match is limited to the inspected files and patterns.
+- **Data Plane source lifecycle test:** `data-plane-source-lifecycle.test.ts` seeds Cloudflare Account and Worker rows to exercise report-source key lifecycle. Those fixtures do not establish a customer Credential or Subscription lifecycle writer.
+- **Native VLESS and Credential runtime tests:** the inspected files focus on runtime authentication/configuration behavior and showed no direct D1 lifecycle-table SQL mutation in the targeted scan.
+
+### Authority boundary reinforced
+
+The tests intentionally exercise distinct persistence domains:
+1. D1 commerce and `quota_leases` projection fixtures;
+2. Quota Ledger Durable Object's private SQLite state;
+3. Connection Coordinator and Relay orchestration interfaces; and
+4. Data Plane report-source key state.
+
+A direct mutation in one domain is not evidence that another authority has performed its transition. In particular, DO storage corruption fixtures do not model a D1 Gate barrier, and a quota-ledger provisioning success does not imply a Session or Grant has been created.
+
+This is a second focused batch, **not** an exhaustive scan of all 171 test files. The full helper-generated SQL inventory and per-test invariant matrix remain open. Stage 0 remains **partial**. Documentation only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge.
