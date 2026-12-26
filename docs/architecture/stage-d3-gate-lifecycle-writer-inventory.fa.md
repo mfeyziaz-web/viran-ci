@@ -516,3 +516,42 @@ A further focused pass read the infrastructure/deployment tests, operator/outbox
 ### Updated bounded conclusion
 
 This pass expands the focused test map and confirms more examples where tests intentionally seed an already-active lifecycle tuple or use in-memory models. It does not identify the missing production Worker health-status caller or final commerce activation caller. It also does not close the full helper-generated SQL inventory or the per-writer CAS/revision/Gate/readback/idempotency/recovery matrix. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
+
+
+## 21. Focused production D1 lifecycle-writer trace (2026-12-26; inspected source paths)
+
+This section records direct production-service SQL paths found in the focused source inspection. It does not claim that all 93 source files or dynamic/external callers have been exhaustively proven.
+
+### 21.1 Worker failover performs Assignment lifecycle changes
+
+- `src/services/worker-failover.ts` inserts a replacement `worker_assignments` row with status `provisioning`, inserts capacity reservations, conditionally changes the source Assignment from `active`/`draining` to `failed`, and changes the replacement Assignment from `provisioning` to `active` in the same D1 batch.
+- The inspected function reads the Worker health status to evaluate candidate eligibility; this path does not itself update `workers.status` and does not update `subscriptions.status`.
+- This is a concrete production Assignment lifecycle writer and therefore must be integrated with the approved per-Subscription Gate barrier and revision/fencing protocol before implementation is considered ready. Its current tests demonstrate failover selection/transition behavior but do not demonstrate Admission Gate serialization.
+
+### 21.2 Suspension is a direct multi-table lifecycle writer
+
+- `src/services/subscription-operator-transitions.ts` revokes the Subscription's `provisioning`/`active`/`draining` Assignments, revokes active `quota_leases`, revokes active `subscription_credentials`, writes an audit row, and changes Subscription status from `active` to `suspended` in one D1 batch.
+- The inspected service performs a permission check and checks current Subscription status, but no Admission Gate close/ticket-drain barrier is present in this service path.
+- Under approved G4/G6, this writer must first close the Gate, resolve all prior admission tickets and block on uncertain outcomes; its D1 lifecycle mutation must be guarded/read back. Revoking a D1 quota_lease projection is not, by itself, authoritative Quota Ledger Grant settlement or Connection Coordinator slot release.
+
+### 21.3 Commerce provisioning remains split across intake, external orchestration and completion verification
+
+- `src/services/commerce-provisioning-intake.ts` creates Subscription rows only in `pending_provision`, creates provisioning jobs and advances the Order from `paid` to `provisioning`. It does not set Subscription `active`.
+- `src/services/commerce-provisioning-job-runner.ts` marks a job `completed` only when it can read an already-active Subscription, an active Worker Assignment and an active matching credential. Its completion query verifies the active tuple; it does not create that tuple or activate the Subscription.
+- In the inspected production source paths, no final commerce caller that changes Subscription from `pending_provision` to `active` was identified. The actual upstream caller may be indirect, dynamically dispatched, external or outside the inspected path set; that possibility remains unresolved rather than disproven.
+
+### 21.4 D1 quota projection is not the authoritative DO lifecycle
+
+- `src/services/quota-ledger-outbox-projection.ts` projects `session.admitted`/`grant.issued` into `quota_leases`, records uncertain reporting state, and revokes a quota-lease projection for the corresponding terminal event, guarded by inbox identity/hash and outbox claim ownership.
+- Grant settlement is projected into `quota_grant_settlements`; the D1 projection and migration triggers update accounting/projection state. These are not direct commands to close a Connection Coordinator slot, and a D1 lease status change is not independent proof of a terminal Grant settlement.
+- `src/services/active-credential-issuance.ts` and `src/services/active-credential-resolver.ts` primarily read and validate the active Subscription/Assignment/Worker/credential tuple in the inspected SQL paths; no lifecycle activation writer was found there.
+
+### 21.5 Worker health writer remains unidentified
+
+- The inspected production services that mutate Worker records for Cloudflare resource provisioning, version upload, deployment and reconciliation update `infrastructure_state` and deployment/version metadata; they are not evidence of a Worker health `status` writer.
+- `worker-failover.ts` reads Worker health for candidate eligibility but does not update it. In the inspected `src` service paths, no direct `UPDATE workers SET status = ...` health writer was identified.
+- Tests that manually set Worker health to `disabled`/`unhealthy` remain test setup or post-transition assertions, not proof of the production caller. The exact health writer and its caller/dispatcher remain unresolved.
+
+### Updated Stage 0 finding
+
+The focused source trace has now identified concrete Assignment lifecycle writes in Worker failover and concrete multi-table lifecycle writes in Subscription suspension, while leaving the final commerce activation caller and Worker health-status writer unresolved. These paths expose specific future Gate integration requirements; they do not authorize or constitute Gate implementation. The full dynamic/external caller graph, complete fixture/helper SQL inventory, and per-writer CAS/revision/readback/idempotency/unknown-outcome matrix remain open. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
