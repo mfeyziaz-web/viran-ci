@@ -72,7 +72,8 @@ const counts = {
   d1Prepare: observations.filter((x) => x.classification === "d1" && x.method === "prepare").length,
   d1Batch: observations.filter((x) => x.classification === "d1" && x.method === "batch").length,
   doSqliteExec: observations.filter((x) => x.classification === "do-sqlite" && x.method === "exec").length,
-  unresolved: observations.filter((x) => x.classification === "unresolved").length
+  unresolved: observations.filter((x) => x.classification === "unresolved").length,
+  otherTypedCalls: observations.filter((x) => x.classification === "other").length
 };
 
 console.log(JSON.stringify({
@@ -82,7 +83,7 @@ console.log(JSON.stringify({
   nodeVersion: process.version,
   compilerApiAvailable: typeof ts.createProgram === "function" && typeof ts.createCompilerHost === "function",
   counts,
-  observations
+  observations: observations.filter((x) => x.classification !== "other")
 }, null, 2));
 
 if (!counts.d1Prepare || !counts.d1Batch || !counts.doSqliteExec) {
