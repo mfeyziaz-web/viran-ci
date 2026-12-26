@@ -97,7 +97,9 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
       const isBatchArgument = parent === batchCall.arguments[0];
       const isInitializerReference = ts.isVariableDeclaration(parent) && parent.initializer === node;
       if (!isDeclarationName && !isPushReceiver && !isBatchArgument && !isInitializerReference) {
-        findings.push("D1.batch array escapes or is aliased through an unrecognized reference");
+        const refPos = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+        findings.push("D1.batch array escapes or is aliased through an unrecognized reference at line " +
+          (refPos.line + 1) + " (parent: " + ts.SyntaxKind[parent.kind] + ")");
       }
     }
     ts.forEachChild(node, visit);
