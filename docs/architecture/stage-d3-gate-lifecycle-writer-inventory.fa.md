@@ -1264,3 +1264,36 @@ Manifest باید از خروجی واقعی همان زنجیرهٔ Migration �
 - برای ادامهٔ بررسی runtime، ابتدا باید نام دقیق Worker و Database متعلق به VIRAN از پیکربندی/مالکیت معتبر پروژه مشخص شود.
 
 **مرز ایمنی:** تمام عملیات این بخش GET/list فقط‌خواندنی بود. هیچ تغییری در منابع Cloudflare، پروژه‌های دیگر، Workerها، D1ها، Cronها، Bindingها، Secretها یا Production انجام نشد. این بخش صرفاً مستندسازی ممیزی است و PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 39. تطبیق نام‌های مورد انتظار مخزن با فهرست واقعی Cloudflare (2026-12-26)
+
+### 39.1 نام‌های تعریف‌شده در پیکربندی مخزن
+
+در `wrangler.jsonc` شاخهٔ ممیزی:
+- نام Worker اصلی `viran-worker-dev` است.
+- تنها Environment تعریف‌شده `test` است و نام Worker آن `viran-worker-test` است.
+- پنج D1 با نام‌های `viran-local-*-test` و شناسه‌های محلی placeholder تعریف شده‌اند.
+- هیچ Environment تولیدی، شناسهٔ واقعی D1، یا binding عملیاتی Production در این فایل تعریف نشده است.
+- سه Durable Object موجود در Environment تست شامل `QUOTA_LEDGER`، `PROVISIONER_REPLAY` و `CONNECTION_COORDINATOR` هستند؛ Admission Gate هنوز در این پیکربندی تعریف نشده است.
+
+### 39.2 تطبیق با فهرست Cloudflare
+
+در فهرست فقط‌خواندنی Account:
+- شش Worker Script برگردانده شد: `41zf8ie8u5os`، `ai-cafe-platform`، `aicafebot`، `booking-admin`، `booking-ap` و `booking-page`.
+- هیچ‌یک از نام‌های مورد انتظار `viran-worker-dev` یا `viran-worker-test` در فهرست Workerها وجود نداشت.
+- چهار D1 Database برگردانده شد: `helal-ahmar-members-db`، `viran-d1-compat-test`، `booking-platform-db` و `41zf8ie8u5os-db`.
+- `viran-d1-compat-test` تنها D1 با نام آشکارا مرتبط با VIRAN است و metadata فهرست برای آن `num_tables = 0` گزارش می‌کند. این مقدار صرفاً metadata پاسخ فهرست است و با query مستقیم schema تأیید نشده است.
+- Worker با نام غیرتوصیفی `41zf8ie8u5os` و D1 هم‌نام آن به هیچ پروژه‌ای نسبت داده نمی‌شوند؛ محتوا، binding و schema آن‌ها بررسی نشده است.
+
+### 39.3 نتیجهٔ تطبیق و اصلاح دامنهٔ ادعا
+
+این تطبیق نشان می‌دهد پیکربندی فعلی مخزن، یک نام Worker توسعه و یک Environment تست دارد، اما هیچ‌کدام در فهرست Workerهای Account حاضر نیستند. بنابراین نمی‌توان نام Worker یا D1 تولیدی VIRAN را از پیکربندی فعلی استخراج و به یک منبع Cloudflare موجود نسبت داد. D1 با نام سازگاری نیز بر اساس metadata فهرست، جدول ثبت‌شده‌ای گزارش نکرده است.
+
+این نتیجه **اثبات نمی‌کند** که منابع VIRAN در هیچ حساب یا پروژه‌ای وجود ندارند؛ فقط نشان می‌دهد در Account فهرست‌شده، تطبیق نام مستقیم بین پیکربندی حاضر و منابع مشاهده‌شده پیدا نشد. هیچ Worker یا D1 ناشناخته‌ای به‌عنوان منبع VIRAN فرض نمی‌شود.
+
+### 39.4 ورودی لازم برای ادامهٔ امن
+
+برای ادامهٔ بررسی runtime بدون خطر دست‌زدن به پروژه‌های دیگر، باید از خود پیکربندی/ثبت منابع پروژه یک تطبیق معتبر به دست آید: نام دقیق Worker تولیدی VIRAN و نام/شناسهٔ D1 متعلق به آن. تا قبل از این تطبیق، بررسی محتوای Workerهای ناشناس، bindingها، scheduleها یا schema دیتابیس‌های دیگر متوقف می‌ماند.
+
+**مرز ایمنی:** فقط GET/list metadata برای فهرست منابع Cloudflare انجام شد. هیچ Worker، D1، DO، Binding، Secret، Cron، Queue، Deployment یا Production تغییر نکرد؛ هیچ محتوای منبع ناشناس خوانده نشد. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
