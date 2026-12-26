@@ -45,9 +45,9 @@ for (const sourceFile of sourceFiles) {
         const symbolName = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName() ?? "";
         const descriptor = `${symbolName} ${typeName}`;
         let classification = "unresolved";
-        if (/\\bD1Database\\b|\\bD1PreparedStatement\\b/.test(descriptor)) {
+        if (/\bD1Database\b|\bD1PreparedStatement\b/.test(descriptor)) {
           classification = "d1";
-        } else if (/\\bSqlStorage\\b/.test(descriptor)) {
+        } else if (/\bSqlStorage\b/.test(descriptor)) {
           classification = "do-sqlite";
         }
         const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
