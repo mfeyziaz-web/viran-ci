@@ -1297,3 +1297,33 @@ Manifest باید از خروجی واقعی همان زنجیرهٔ Migration �
 برای ادامهٔ بررسی runtime بدون خطر دست‌زدن به پروژه‌های دیگر، باید از خود پیکربندی/ثبت منابع پروژه یک تطبیق معتبر به دست آید: نام دقیق Worker تولیدی VIRAN و نام/شناسهٔ D1 متعلق به آن. تا قبل از این تطبیق، بررسی محتوای Workerهای ناشناس، bindingها، scheduleها یا schema دیتابیس‌های دیگر متوقف می‌ماند.
 
 **مرز ایمنی:** فقط GET/list metadata برای فهرست منابع Cloudflare انجام شد. هیچ Worker، D1، DO، Binding، Secret، Cron، Queue، Deployment یا Production تغییر نکرد؛ هیچ محتوای منبع ناشناس خوانده نشد. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 40. استخراج نام‌های هدف از اسناد معماری و تفکیک طرح از استقرار واقعی (2026-12-26)
+
+### 40.1 شواهد اسناد معماری
+
+در نسخهٔ مبنای Source Snapshot، فایل `docs/architecture/cloudflare-infrastructure-plan.fa.md` در بخش «منابع پایه Production» این نام‌ها را به‌عنوان نام هدف/طرح ثبت کرده است:
+- Worker کنترل: `viran-control-prod`
+- D1 اصلی: `viran-core-prod`
+- طرح معماری، یک Cloudflare Account مستقل برای VIRAN Production را نیز پیش‌بینی می‌کند.
+
+همان سند تصریح می‌کند Production فقط پس از تصویب هزینه، ثبت Secretها و تأیید صریح Deploy قابل فعال‌سازی است و در وضعیت مستندشده هیچ Worker Production نباید Deploy شود. سند `cloudflare-worker-native-runtime.fa.md` نیز وضعیت اتصال شبکه، Provisioning، Credential و Production را غیرفعال توصیف می‌کند.
+
+### 40.2 تطبیق با Account بررسی‌شده
+
+نام‌های هدف `viran-control-prod` و `viran-core-prod` در فهرست منابع Account بررسی‌شده در بخش ۳۸/۳۹ دیده نشدند. با توجه به اینکه طرح، Account مستقل Production را پیش‌بینی کرده، نبود این نام‌ها در Account فعلی به‌تنهایی چیزی دربارهٔ Account مستقل Production ثابت نمی‌کند.
+
+### 40.3 نتیجهٔ دقیق
+
+اکنون دو نام هدف معماری برای جست‌وجوی مجاز و دقیق داریم، اما این نام‌ها **مدرک وجود منابع ساخته‌شده یا Deploy موفق نیستند**. در شواهد فعلی:
+- نام‌های `viran-control-prod` و `viran-core-prod` از سند معماری استخراج شده‌اند، نه از فهرست واقعی Cloudflare؛
+- پیکربندی Wrangler فعلی فقط `viran-worker-dev` و `viran-worker-test` را تعریف می‌کند؛
+- هیچ شناسهٔ واقعی Production یا اتصال پیکربندی‌شده به Account مستقل Production در فایل Wrangler دیده نشده است؛
+- وضعیت وجود Account مستقل Production و منابع داخل آن همچنان تأییدنشده است.
+
+### 40.4 اقدام امن بعدی
+
+نام‌های هدف برای تطبیق آینده مشخص شدند. تا وقتی Account مستقل Production به‌صورت معتبر و بدون ابهام در محدودهٔ مجاز مشخص نشده، هیچ Account دیگری، Worker ناشناس، D1 ناشناس، Binding، Secret یا محتوای Runtime بررسی نمی‌شود. پس از تعیین Account مالک Production، بررسی فقط‌خواندنی باید ابتدا با تطبیق دقیق نام‌های `viran-control-prod` و `viran-core-prod` آغاز شود.
+
+**مرز ایمنی:** این بخش فقط از اسناد موجود مخزن و نتایج فهرست‌خوانی قبلی استفاده می‌کند. هیچ Account، Worker، D1، DO، Binding، Secret، Cron، Queue یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
