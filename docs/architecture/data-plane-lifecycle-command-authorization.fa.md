@@ -164,3 +164,56 @@ Audit هر عملیات حساس باید شامل command ID، نوع principal
 - Audit بدون Secret و داده هویتی مشتری انجام می‌شود.
 - هیچ Provider یا Source نمی‌تواند از scope خود خارج شود.
 - تمام گیت‌های پیش از پیاده‌سازی و محدودیت‌های این سند در PR و تست‌های بعدی قابل ردیابی‌اند.
+
+
+## ۱۲. نتیجه ممیزی Call Graph و نویسندگان D1
+
+**محدوده بررسی:** شاخه \`design/data-plane-lifecycle-command-authorization\`، تمام ۹۲ فایل اجرایی TypeScript/JavaScript زیر \`src/\`، به‌علاوه فایل‌های مرتبط تست Lifecycle، Enrollment و Provisioner Challenge. این بررسی جست‌وجوی ایستا و متنی روی snapshot همین شاخه است؛ جایگزین تحلیل AST، تست Runtime یا اثبات نبود مسیرهای reflection/dynamic loading نیست.
+
+### ۱۲.۱ فراخوانی توابع Lifecycle
+
+- تعریف و export چهار عملیات حساس در \`src/services/data-plane-source-lifecycle.ts\` قرار دارد.
+- در سایر فایل‌های اجرایی \`src/\` هیچ import یا فراخوانی برای \`beginDataPlaneSourceEnrollment\`، \`beginDataPlaneKeyRotation\`، \`completeDataPlaneKeyChallenge\` یا \`revokeDataPlaneSource\` پیدا نشد.
+- تنها import خارج از فایل Lifecycle، در \`src/services/data-plane-worker-challenge-signer.ts\` است و فقط تابع خالص \`buildDataPlaneKeyChallengeMessage\` را برای ساخت بایت‌های Challenge استفاده می‌کند؛ این import هیچ transition چرخه‌عمری اجرا نمی‌کند.
+- در \`src/telegram/webhook.ts\` و \`src/telegram/wallet-commands.ts\` فراخوانی یا import این عملیات پیدا نشد.
+- در این snapshot، هیچ route یا handler اجرایی دیگری برای Enrollment، Rotation یا Revoke پیدا نشد.
+
+### ۱۲.۲ نویسندگان جداول Lifecycle
+
+در تمام فایل‌های اجرایی \`src/\`، ارجاع‌های نوشتاری به جداول زیر فقط در \`src/services/data-plane-source-lifecycle.ts\` پیدا شد:
+
+- \`data_plane_source_instances\`
+- \`data_plane_signing_keys\`
+- \`data_plane_key_challenges\`
+- \`data_plane_source_events\`
+
+فایل \`src/services/data-plane-usage-pinned-key.ts\` این داده‌ها را برای اعتبارسنجی/خواندن کلید pin‌شده مصرف می‌کند؛ در آن مسیر، نویسنده Lifecycle یا transition مدیریتی دیگری پیدا نشد.
+
+بنابراین، در محدوده فایل‌های اجرایی بررسی‌شده، نویسنده مستقیم D1 برای این جداول متمرکز در سرویس Lifecycle است. این تمرکز خوب است، اما خود سرویس هنوز مرز authorization ندارد؛ متمرکز بودن writer معادل امن بودن caller نیست.
+
+### ۱۲.۳ Route مربوط به Provisioner Challenge
+
+- \`src/index.ts\` مسیر \`/internal/data-plane/key-challenge\` را فقط وقتی Feature Flag دقیقاً \`true\` باشد به handler متصل می‌کند.
+- \`data-plane-provisioner-challenge-handler.ts\` امضای درخواست Provisioner، هویت Provisioner، Worker audience، key ID، timestamp و nonce را بررسی می‌کند و از replay store استفاده می‌کند.
+- پس از اعتبارسنجی، handler فقط Challenge را با Worker signing key امضا می‌کند؛ عملیات Enrollment، Rotation، تکمیل Challenge در D1 یا Revoke را فراخوانی نمی‌کند.
+- این مسیر authenticated و feature-flag-gated است، اما route عمومی اینترنتی را به‌خودی‌خود private نمی‌کند؛ مرز امنیتی آن همان احراز هویت رمزنگاری‌شده و policy محدود runtime است.
+- comment داخل handler که مسیر را mounted نمی‌داند با mount مشروط واقعی در \`src/index.ts\` ناسازگار است و باید در مرحله اصلاح مستندات/کد همسان شود.
+
+### ۱۲.۴ تست‌ها و معنای آن‌ها
+
+- \`test/data-plane-source-lifecycle.test.ts\` توابع Lifecycle را مستقیماً فراخوانی می‌کند تا اتمیک بودن، Challenge، replay، Rotation و Revoke را آزمایش کند.
+- \`test/data-plane-source-enrollment-e2e.test.ts\` نیز Enrollment و تکمیل Challenge را مستقیماً در تست فراخوانی می‌کند و برای امضای Challenge از Worker route احراز هویت‌شده استفاده می‌کند.
+- این فراخوانی‌های مستقیم در test code، caller عملیاتی Production نیستند و نباید به‌عنوان مسیر Telegram/مشتری تعبیر شوند.
+- با این حال، تست‌های فعلی اثبات نمی‌کنند که خود API داخلی Lifecycle در برابر caller فاقد Authorization Context محافظت می‌شود؛ در واقع، قرارداد فعلی توابع چنین Context اجباری‌ای ندارد.
+
+### ۱۲.۵ نتیجه و ریسک باقی‌مانده
+
+**نتیجه محدود و قابل اتکا:** در snapshot بررسی‌شده، مسیر اجرایی Production برای فراخوانی مستقیم Enrollment، Rotation، Challenge completion یا Revoke از Telegram، مشتری یا route دیگری پیدا نشد؛ نویسنده D1 این جداول نیز در فایل Lifecycle متمرکز است.
+
+**ریسک باقی‌مانده:** توابع Lifecycle همچنان export شده‌اند و اعتبار Actor به‌تنهایی احراز هویت نیست. اگر هر caller جدید آن‌ها را import کند، فعلاً مرز اجباری Authorization Context در سطح سرویس مانع فراخوانی غیرمجاز نمی‌شود. پس وضعیت درست «مسیر سوءاستفاده Production در کد فعلی پیدا نشد، اما API سرویس ذاتاً authorization-enforced نیست» است؛ نه «Lifecycle کاملاً امن است».
+
+پیش از پیاده‌سازی باید:
+1. تمام callerهای آینده فقط از adapter احراز هویت‌شده عبور کنند؛
+2. Authorization Context معتبر برای عملیات حساس اجباری شود و Actor فقط داده Audit باقی بماند؛
+3. تست منفی اضافه شود که فراخوانی بدون Context معتبر، با permission ناکافی، scope نامنطبق، principal نامعتبر و fencing قدیمی هیچ اثر D1 ایجاد نکند؛
+4. call graph و جداول Lifecycle در CI با guard/static test کنترل شوند تا writer یا caller جدید بدون بازبینی امنیتی اضافه نشود.
