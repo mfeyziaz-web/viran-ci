@@ -1185,3 +1185,51 @@ Manifest باید از خروجی واقعی همان زنجیرهٔ Migration �
 | Commerce provisioning job runner invocation | unresolved؛ در Scheduled handler فعلی dispatch مشاهده نشد |
 
 **مرز ایمنی:** این بخش فقط ممیزی Source و مستندسازی است؛ هیچ runtime، فرمان Telegram، API، scheduler، تست اجرایی، DDL، Migration، binding، secret، Cloudflare resource یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
+
+
+## 37. ممیزی Workflowهای GitHub و محرک‌های پیکربندی‌شده (2026-12-26)
+
+### 37.1 فهرست Workflowهای موجود در شاخهٔ ممیزی
+
+فهرست مستقیم `.github/workflows/` در این شاخه دو فایل نشان می‌دهد:
+
+1. `.github/workflows/required-ci.yml`
+   - محرک‌ها: `pull_request` با path filter، `push` فقط روی شاخه‌های `main` و `develop` با path filter، و `workflow_dispatch`.
+   - Jobها فقط آزمون‌های SQLite/schema/accounting، typecheck و Worker runtime tests را اجرا می‌کنند.
+   - مرحلهٔ deploy عمداً خروجی «VIRAN deployment is blocked.» را انتظار دارد و در صورت اجرا نشدن guard، CI را fail می‌کند.
+   - هیچ `schedule`، `repository_dispatch`، `workflow_run` یا `workflow_call` در تعریف این Workflow دیده نشد.
+   - `workflow_dispatch` در این فایل فقط CI را اجرا می‌کند؛ caller چرخهٔ عمر Subscription یا Worker health نیست.
+
+2. `.github/workflows/import-private-snapshot.yml`
+   - تنها با `workflow_dispatch` و ورودی commit دقیق `source_sha` اجرا می‌شود.
+   - snapshot مشخص‌شده از مخزن خصوصی `mfeyziaz-web/viran` را checkout، اسکن secret و سپس به مخزن عمومی مقصد import می‌کند.
+   - این Workflow مجوز `contents: write` و `actions: write` دارد، در صورت تغییر فایل‌ها روی `main` push می‌کند و سپس `required-ci.yml` را برای `main` dispatch می‌کند.
+   - این مسیر یک فرایند دستی import/publish مخزن است؛ هیچ Subscription، Assignment، Credential یا Worker health lifecycle را اجرا یا تغییر نمی‌دهد.
+   - در تعریف بررسی‌شده، cron یا invocation خودکار برای این import وجود ندارد.
+
+### 37.2 Wrangler و Package scripts
+
+- در `wrangler.jsonc` پیکربندی بررسی‌شده، فقط env تست، D1های محلی تست و Bindingهای سه Durable Object موجود تعریف شده‌اند. بخش `triggers.crons`، Queue producer/consumer یا binding اختصاصی Commerce Provisioning در این فایل مشاهده نشد.
+- `package.json` اسکریپت‌های `dev`، `typecheck`، `test`، `test:watch`، `cf-typegen`، `deploy` (guard مسدودکننده) و `deploy:dry-run` را تعریف می‌کند. اسکریپت اجرایی مستقلی برای claim/dispatch کردن Commerce Provisioning jobs، Subscription expiry/cancellation یا Worker health ingestion وجود ندارد.
+- این یافته‌ها فقط فایل‌های پیکربندی و شاخهٔ ممیزی را توصیف می‌کنند؛ نبود Worker، workflow، binding یا caller خارج از این مخزن/شاخه را ثابت نمی‌کنند.
+
+### 37.3 جمع‌بندی Callerهای خارجی و مرز ادعا
+
+| سطح بررسی | نتیجهٔ مستقیم | اثر بر lifecycle |
+|---|---|---|
+| `.github/workflows/` | دو Workflow: required CI و import دستی snapshot | هیچ Workflow چرخهٔ عمر Subscription یا Worker health را dispatch نمی‌کند |
+| CI `workflow_dispatch` | اجرای تست و typecheck؛ deploy guard باید مسدود بماند | فقط validation مخزن؛ نه provisioning |
+| Snapshot import | import دستی commit دقیق و push به `main`، سپس dispatch CI | عملیات انتشار Source؛ نه runtime lifecycle |
+| Wrangler config | bindingهای محلی تست؛ cron/Queue trigger در فایل مشاهده نشد | caller زمان‌بندی‌شدهٔ دیگری از این فایل قابل اثبات نیست |
+| Package scripts | اسکریپت تست/توسعه و deploy guard | job runner عملیاتی از package scripts قابل اثبات نیست |
+
+**نتیجهٔ محدود:** پس از بررسی مستقیم Workflowها، entrypoint، Wrangler config، package scripts، Telegram handler و خود Commerce Provisioning Job Runner، هنوز هیچ caller داخل مخزن که jobهای Provisioning را به اجرا برساند و transition نهایی Subscription/Assignment/Credential را انجام دهد، source-proven نشده است. همین‌طور caller نهایی تغییر Worker health، expiry، cancellation و reactivation unresolved است. جست‌وجوی نمادهای GitHub در این پاس نتیجهٔ قابل اتکایی نداد؛ بنابراین نتیجهٔ منفی آن جست‌وجو به‌عنوان اثبات نبود caller استفاده نمی‌شود.
+
+### 37.4 گام بعدی ممیزی
+
+پیش از بستن Stage 0، باید هر مسیر خارج از این مخزن که واقعاً مسئول اجرای Provisioning یا ثبت Worker health است با مدرک قابل بازبینی معرفی شود (برای نمونه مخزن/سرویس جداگانه، تنظیمات deployment یا invocation دستی مستند). تا آن زمان:
+- هیچ cron، Queue consumer، API route یا Telegram command جدیدی به‌عنوان راه‌حل فرض نمی‌شود؛
+- هیچ lifecycle writer جدیدی ایجاد نمی‌شود؛
+- Stage 0 همچنان partial/incomplete باقی می‌ماند.
+
+**مرز ایمنی:** این پاس فقط Source/configuration audit و مستندسازی است. هیچ runtime، Workflow، secret، binding، route، scheduler، Queue، DDL، Migration، Cloudflare resource، deployment یا Production تغییر نکرده است. PR108 همچنان Draft/open/unmerged باقی می‌ماند.
