@@ -480,3 +480,39 @@ The tests intentionally exercise distinct persistence domains:
 A direct mutation in one domain is not evidence that another authority has performed its transition. In particular, DO storage corruption fixtures do not model a D1 Gate barrier, and a quota-ledger provisioning success does not imply a Session or Grant has been created.
 
 This is a second focused batch, **not** an exhaustive scan of all 171 test files. The full helper-generated SQL inventory and per-test invariant matrix remain open. Stage 0 remains **partial**. Documentation only; no runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge.
+
+
+## 20. Third focused test-boundary audit: infrastructure, quota outbox and Relay models (2026-12-26; PR head 7f87dd2bfb2bb1e7de6e280fd5b058805bd86220)
+
+A further focused pass read the infrastructure/deployment tests, operator/outbox tests, and the in-memory Coordinator, Quota Ledger and Relay model tests. This is a bounded test pass, not a complete scan of all 171 test files.
+
+### 20.1 Worker infrastructure tests are not health-status writers
+
+- The inspected deployment, version-upload, resource-provisioning and reconciliation tests (cloudflare-worker-deployment.test.ts, cloudflare-worker-deployment-reconciliation.test.ts, cloudflare-worker-version-upload.test.ts, cloudflare-worker-version-reconciliation.test.ts, cloudflare-worker-resource-provisioning.test.ts, cloudflare-worker-resource-reconciliation.test.ts) seed Workers and exercise infrastructure_state, deployment/version identities and infrastructure reconciliation outcomes.
+- The inspected API tests (cloudflare-worker-deployment-api.test.ts, cloudflare-worker-version-api.test.ts, cloudflare-worker-infrastructure-api.test.ts, cloudflare-workers-api.test.ts) showed no direct D1 lifecycle-table mutation in the targeted scan.
+- The infrastructure operations, reconciliation-scheduler and terminal-state tests likewise focus on infrastructure operations/state. The targeted scan did not identify a production health workers.status writer or final Subscription activation writer in this group.
+- Therefore infrastructure transitions such as resource_ready, version_ready, deployment_pending or outcome_unknown must not be conflated with Worker health status or Assignment/Subscription lifecycle transitions.
+
+### 20.2 Operator and failover-notification tests
+
+- order-operator-transitions.test.ts exercises the paid-to-provisioning Order transition and its retry behavior; it does not demonstrate final Subscription activation.
+- subscription-operator-transitions.test.ts seeds the Subscription/Worker/Assignment/quota-lease graph and tests the suspension service boundary. The fixture graph does not establish a Gate barrier or the complete external caller chain.
+- worker-failover-notification-dispatcher.test.ts, worker-failover-notification-recipients.test.ts and worker-failover-outbox.test.ts exercise notification outbox dispatch, retry and recipient authorization. They are not the Worker health writer or the failover Assignment transition itself.
+- These tests add coverage for their named service boundaries, not proof of an upstream dispatcher that serializes lifecycle changes through Admission Gate.
+
+### 20.3 Quota outbox tests and the preconstructed active tuple
+
+- quota-ledger-outbox-dispatcher.test.ts, quota-outbox-claim-cleanup.test.ts and quota-outbox-scheduler.test.ts seed an already-active Subscription; the relevant Grant-projection scenarios also seed an already-active Worker Assignment.
+- Those tests then call Quota Ledger provisioning and DO Session/Grant methods, and exercise D1 outbox projection, acknowledgement, final settlement and reservation-release behavior.
+- The scheduler settlement test verifies projected usage, released reservation and settlement records after a DO Grant settlement. It does not create the initial Subscription/Assignment active tuple through a production commerce activation caller, and it does not exercise Admission Gate ticket/barrier serialization.
+- quota-ledger-outbox-dispatcher.test.ts and quota-outbox-scheduler.test.ts therefore provide useful projection/reconciliation evidence, but must not be counted as tests of Gate-mediated admission or final commerce activation.
+
+### 20.4 Model and Relay tests are separate from the persistent Gate boundary
+
+- connection-coordinator-model.test.ts and worker-native-quota-ledger-model.test.ts exercise in-memory state models, including Coordinator abort evidence and Quota Ledger Session/Grant transitions. They do not prove D1 writer coverage or a durable per-Subscription Admission Gate.
+- relay-admission-orchestrator.test.ts and prepare-and-admit-vless-relay.test.ts exercise the admission/Relay orchestration interfaces with in-memory Coordinator and Ledger doubles; relay-io-drain-evidence.test.ts exercises bridge drain evidence. These tests are valuable for local protocol behavior, but they do not prove the production Gate DO, internal service-identity authorization, D1 lifecycle CAS/revision fencing or cross-DO unknown-outcome recovery.
+- quota-outbox-claim-cleanup.test.ts verifies that a committed dispatch result remains acknowledged when claim cleanup fails; that is an outbox recovery invariant, not a Gate ticket recovery test.
+
+### Updated bounded conclusion
+
+This pass expands the focused test map and confirms more examples where tests intentionally seed an already-active lifecycle tuple or use in-memory models. It does not identify the missing production Worker health-status caller or final commerce activation caller. It also does not close the full helper-generated SQL inventory or the per-writer CAS/revision/Gate/readback/idempotency/recovery matrix. Stage 0 remains **partial**. No runtime, DDL, migration, binding, route, secret, scheduler, Cloudflare resource, deployment, production activation or merge was performed.
