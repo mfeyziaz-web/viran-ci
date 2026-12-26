@@ -33,3 +33,5 @@ jobs:
         run: npm run cf-typegen
       - name: Run isolated read-only probe
         run: node experiments/ast-guard-prototype/probe.mjs
+      - name: Run Lifecycle symbol reference audit
+        run: node experiments/ast-guard-prototype/symbol-audit.mjs
