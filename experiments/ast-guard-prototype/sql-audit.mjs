@@ -1,0 +1,111 @@
+import path from "node:path";
+import process from "node:process";
+import ts from "@typescript/typescript6";
+import { analyzeSql } from "./sql-parser.mjs";
+
+const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
+const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
+if (!configPath) throw new Error("tsconfig.json was not found");
+const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\\n"));
+const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(configPath), { noEmit: true }, configPath);
+if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\\n")).join("\\n"));
+const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
+const checker = program.getTypeChecker();
+const rootDir = path.resolve(root);
+const allowed = process.env.AST_GUARD_LIFECYCLE_PATH ?? "src/services/data-plane-source-lifecycle.ts";
+const protectedTables = new Set([
+  "data_plane_source_instances",
+  "data_plane_signing_keys",
+  "data_plane_key_challenges",
+  "data_plane_source_events"
+]);
+const normalize = file => path.relative(rootDir, path.resolve(file)).split(path.sep).join("/");
+const productionFiles = program.getSourceFiles().filter(file => {
+  const rel = normalize(file.fileName);
+  return rel.startsWith("src/") && !file.isDeclarationFile;
+});
+const findings = [];
+const counts = { sourceFiles: productionFiles.length, d1Prepare: 0, d1Exec: 0, d1Batch: 0, sqlStatements: 0, protectedWrites: 0, dynamicSql: 0, unsupportedSql: 0, unresolvedD1Receivers: 0 };
+
+function receiverClass(receiver) {
+  const type = checker.getTypeAtLocation(receiver);
+  const symbolName = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName() ?? "";
+  const typeName = checker.typeToString(type, receiver, ts.TypeFormatFlags.NoTruncation);
+  const descriptor = `${symbolName} ${typeName}`;
+  if (/\\bD1Database\\b|\\bD1PreparedStatement\\b/.test(descriptor)) return "d1";
+  if (/\\bSqlStorage\\b/.test(descriptor)) return "do-sqlite";
+  if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) return "unresolved";
+  return "other";
+}
+
+function staticSqlArgument(arg) {
+  if (!arg) return { ok: false, reason: "missing SQL argument" };
+  if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) return { ok: true, sql: arg.text };
+  if (ts.isTemplateExpression(arg)) return { ok: false, reason: "template interpolation is not statically proven safe" };
+  return { ok: false, reason: "SQL expression is not a static string literal" };
+}
+
+for (const sourceFile of productionFiles) {
+  const rel = normalize(sourceFile.fileName);
+  const visit = node => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (method === "prepare" || method === "exec" || method === "batch") {
+        const receiver = node.expression.expression;
+        const classification = receiverClass(receiver);
+        if (classification === "d1") {
+          if (method === "prepare") counts.d1Prepare++;
+          if (method === "exec") counts.d1Exec++;
+          if (method === "batch") counts.d1Batch++;
+          if (method === "batch") {
+            // Each D1 prepare is independently audited; batch membership is not required
+            // to discover the SQL text or protected table target.
+          } else {
+            const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+            const add = (rule, detail) => findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule, detail });
+            const arg = staticSqlArgument(node.arguments[0]);
+            if (!arg.ok) {
+              counts.dynamicSql++;
+              add("D1_SQL_DYNAMIC_UNRESOLVED", arg.reason);
+            } else {
+              let statements;
+              try { statements = analyzeSql(arg.sql); }
+              catch (error) {
+                counts.unsupportedSql++;
+                add("D1_SQL_TOKENIZATION_FAILED", error.message);
+                statements = [];
+              }
+              for (const statement of statements) {
+                if (statement.kind === "empty") continue;
+                counts.sqlStatements++;
+                if (statement.kind === "unsupported" || statement.kind === "ddl-other") {
+                  counts.unsupportedSql++;
+                  add("D1_SQL_SYNTAX_UNSUPPORTED", statement.reason);
+                  continue;
+                }
+                if ((statement.kind === "write" || statement.kind === "ddl") && protectedTables.has(statement.table)) {
+                  counts.protectedWrites++;
+                  if (statement.kind === "ddl") add("PROTECTED_D1_TABLE_DDL", statement.table);
+                  else if (rel !== allowed) add("PROTECTED_D1_TABLE_WRITE_OUTSIDE_ALLOWLIST", statement.table);
+                }
+              }
+            }
+          }
+        } else if (classification === "unresolved" && (method === "prepare" || method === "exec" || method === "batch")) {
+          counts.unresolvedD1Receivers++;
+          const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+          findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule: "D1_RECEIVER_TYPE_UNRESOLVED", detail: method });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+findings.sort((a,b) => a.path.localeCompare(b.path) || a.line-b.line || a.column-b.column || a.rule.localeCompare(b.rule));
+console.log(JSON.stringify({ probe: "viran-protected-d1-sql-audit", typescriptVersion: ts.version, counts, findings }, null, 2));
+if (findings.length) {
+  console.error("Protected D1 SQL audit found violations or unresolved analysis paths.");
+  process.exitCode = 5;
+}
