@@ -57,6 +57,8 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-flow-fixtures.mjs
       - name: Run D1 raw() query execution sink fixtures
         run: node experiments/ast-guard-prototype/statement-flow-raw-sink-fixtures.mjs
+      - name: Run direct D1Database.exec query sink fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-exec-sink-fixtures.mjs
       - name: Run unsupported statement-flow fail-closed fixtures
         run: node experiments/ast-guard-prototype/statement-flow-negative-fixtures.mjs
       - name: Run complex statement-flow fixtures
