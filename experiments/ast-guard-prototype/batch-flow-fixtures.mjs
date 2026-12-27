@@ -12,6 +12,8 @@ const cases = [
   ["helper-return", "async function run(db: D1Database) { function make(): D1PreparedStatement { return db.prepare('SELECT 1'); } const items: D1PreparedStatement[] = []; items.push(make()); await db.batch(items); }", true],
   ["async-helper-return", "async function run(db: D1Database) { async function make(): Promise<D1PreparedStatement> { return db.prepare('SELECT 1'); } const items: D1PreparedStatement[] = []; items.push(await make()); await db.batch(items); }", true],
   ["local-alias", "async function run(db: D1Database) { const items: D1PreparedStatement[] = [db.prepare('SELECT 1')]; const alias = items; await db.batch(alias); }", true],
+  ["typed-map-array", "async function run(db: D1Database, steps: string[]) { const statements = steps.map(step => db.prepare(step)); await db.batch(statements); }", true],
+  ["map-any-array", "async function run(db: D1Database, steps: any[]) { const statements = steps.map(step => step); await db.batch(statements); }", false],
   ["unknown-any-element", "async function run(db: D1Database, unknownValue: any) { const items: any[] = []; items.push(unknownValue); await db.batch(items); }", false],
   ["spread-array-element", "async function run(db: D1Database, items: D1PreparedStatement[]) { await db.batch([...items]); }", false],
   ["spread-push", "async function run(db: D1Database, items: D1PreparedStatement[], other: D1PreparedStatement[]) { items.push(...other); await db.batch(items); }", false],
