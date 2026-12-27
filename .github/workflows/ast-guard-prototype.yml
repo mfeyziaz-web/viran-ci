@@ -55,3 +55,5 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-flow-audit.mjs
       - name: Run D1 prepare-to-sink correlation fixtures
         run: node experiments/ast-guard-prototype/statement-flow-fixtures.mjs
+      - name: Run unsupported statement-flow fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-negative-fixtures.mjs
