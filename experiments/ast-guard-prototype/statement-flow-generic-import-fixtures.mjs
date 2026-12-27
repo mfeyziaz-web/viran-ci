@@ -10,7 +10,7 @@ const sources = new Map([
     run(): Promise<unknown>;
   }
   export type PreparedAlias = D1PreparedStatement;`],
-  ["/ast-guard-type-parameter-fixture/src/fixture.ts", `import type { D1PreparedStatement, PreparedAlias } from "./types";
+  ["/ast-guard-type-parameter-fixture/src/fixture.ts", `import type { D1PreparedStatement, PreparedAlias } from "./types.js";
   interface D1Database { prepare(sql: string): D1PreparedStatement; }
   declare const db: D1Database;
   const importedAlias: PreparedAlias = db.prepare("SELECT imported alias");
@@ -20,7 +20,7 @@ const sources = new Map([
   }`]
 ]);
 const rootDir = "/ast-guard-type-parameter-fixture";
-const options = { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, moduleResolution: ts.ModuleResolutionKind.Node10, noEmit: true, skipLibCheck: true };
+const options = { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, noEmit: true, skipLibCheck: true };
 const host = ts.createCompilerHost(options);
 const originalGetSourceFile = host.getSourceFile.bind(host);
 host.getSourceFile = (name, languageVersion, onError, fresh) => {
