@@ -43,11 +43,11 @@ host.readFile = name => path.resolve(name) === path.resolve(fileName) ? source :
 const program = ts.createProgram([fileName], options, host);
 const result = analyzeStatementFlows(ts, program.getTypeChecker(), program, rootDir);
 
-if (result.correlatedSinks !== 0) {
-  throw new Error(`Expected zero correlations for unsupported flows, got ${result.correlatedSinks}`);
+if (result.correlatedSinks !== 2) {
+  throw new Error(`Expected two narrowly supported helper correlations, got ${result.correlatedSinks}`);
 }
-if (result.unresolvedFlows !== 4) {
-  throw new Error(`Expected 4 fail-closed findings, got ${result.unresolvedFlows}`);
+if (result.unresolvedFlows !== 2) {
+  throw new Error(`Expected 2 fail-closed findings, got ${result.unresolvedFlows}`);
 }
 const reasons = new Set(result.findings.map(x => x.reason));
 if (!reasons.has("mutable-statement-alias-is-not-statically-stable")) {
@@ -56,11 +56,11 @@ if (!reasons.has("mutable-statement-alias-is-not-statically-stable")) {
 if (!reasons.has("statement-alias-has-no-local-initializer")) {
   throw new Error("Function parameter was not rejected fail-closed");
 }
-if (!reasons.has("unsupported-statement-expression")) {
-  throw new Error("Function-returned statement was not rejected fail-closed");
+if (result.flows.filter(x => x.sink === "first" || x.sink === "all").length !== 2) {
+  throw new Error("Both direct and const-aliased bounded helper calls must correlate");
 }
 console.log("PASS mutable prepared-statement alias rejected");
 console.log("PASS function parameter flow rejected");
-console.log("PASS direct helper-return flow rejected");
-console.log("PASS const alias of helper-return flow rejected");
-console.log("All 4 unsupported-flow fail-closed fixtures passed.");
+console.log("PASS direct bounded helper-return flow correlated");
+console.log("PASS const alias of bounded helper-return flow correlated");
+console.log("All 4 statement-flow boundary fixtures passed.");
