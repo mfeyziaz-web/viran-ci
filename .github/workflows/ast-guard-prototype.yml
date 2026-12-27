@@ -51,3 +51,7 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-sink-audit.mjs
       - name: Run D1 prepared-statement sink fixtures
         run: node experiments/ast-guard-prototype/statement-sink-fixtures.mjs
+      - name: Run D1 prepare-to-sink correlation audit
+        run: node experiments/ast-guard-prototype/statement-flow-audit.mjs
+      - name: Run D1 prepare-to-sink correlation fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-fixtures.mjs
