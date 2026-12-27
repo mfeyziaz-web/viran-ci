@@ -53,6 +53,24 @@ function enclosingScope(ts, node) {
   return current ?? node.getSourceFile();
 }
 
+function resolvesToArray(ts, checker, expression, targetSymbol, seen = new Set()) {
+  while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
+         ts.isTypeAssertionExpression(expression) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(expression))) {
+    expression = expression.expression;
+  }
+  if (!ts.isIdentifier(expression)) return false;
+  const symbol = checker.getSymbolAtLocation(expression);
+  if (!symbol || seen.has(symbol)) return false;
+  if (symbol === targetSymbol) return true;
+  const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || !(list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) return false;
+  const next = new Set(seen);
+  next.add(symbol);
+  return resolvesToArray(ts, checker, declaration.initializer, targetSymbol, next);
+}
+
 function collectArray(ts, checker, expression, batchCall, findings, seen = new Set()) {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
          ts.isTypeAssertionExpression(expression) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(expression))) {
@@ -113,7 +131,7 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
   const visit = node => {
     if (node !== batchCall && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         ts.isIdentifier(node.expression.expression) &&
-        checker.getSymbolAtLocation(node.expression.expression) === symbol) {
+        resolvesToArray(ts, checker, node.expression.expression, symbol)) {
       const method = node.expression.name.text;
       if (method === "push") {
         if (enclosingScope(ts, node) !== scope) {
@@ -136,14 +154,17 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
         checker.getSymbolAtLocation(node.left.expression) === symbol) {
       findings.push("indexed assignment to D1.batch array is unsupported");
     }
-    if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
+    if (ts.isIdentifier(node) && resolvesToArray(ts, checker, node, symbol)) {
       const parent = node.parent;
-      const isDeclarationName = ts.isVariableDeclaration(parent) && parent.name === node;
+      const isRootDeclarationName = checker.getSymbolAtLocation(node) === symbol &&
+        ts.isVariableDeclaration(parent) && parent.name === node;
+      const isAliasDeclarationName = ts.isVariableDeclaration(parent) && parent.name === node &&
+        checker.getSymbolAtLocation(node) !== symbol;
       const isPushReceiver = ts.isPropertyAccessExpression(parent) && parent.expression === node &&
         parent.name.text === "push" && ts.isCallExpression(parent.parent);
       const isBatchArgument = node === batchCall.arguments[0];
       const isInitializerReference = ts.isVariableDeclaration(parent) && parent.initializer === node;
-      if (!isDeclarationName && !isPushReceiver && !isBatchArgument && !isInitializerReference) {
+      if (!isRootDeclarationName && !isAliasDeclarationName && !isPushReceiver && !isBatchArgument && !isInitializerReference) {
         const refPos = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
         findings.push("D1.batch array escapes or is aliased through an unrecognized reference at line " +
           (refPos.line + 1) + " (parent: " + ts.SyntaxKind[parent.kind] + ")");
