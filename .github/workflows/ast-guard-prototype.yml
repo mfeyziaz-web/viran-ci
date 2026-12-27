@@ -41,6 +41,8 @@ jobs:
         run: node experiments/ast-guard-prototype/sql-audit.mjs
       - name: Run D1 SQL element-access and dynamic-method fixtures
         run: node experiments/ast-guard-prototype/sql-audit-access-fixtures.mjs
+      - name: Run D1 SQL receiver type-identity fixtures
+        run: node experiments/ast-guard-prototype/sql-audit-type-identity-fixtures.mjs
       - name: Run SQL tokenizer and classifier fixtures
         run: node experiments/ast-guard-prototype/sql-audit-fixtures.mjs
       - name: Run bounded static SQL evaluator fixtures
