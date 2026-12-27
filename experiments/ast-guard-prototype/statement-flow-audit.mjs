@@ -58,6 +58,33 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
     return false;
   }
 
+  function isD1DatabaseType(type, seen = new Set()) {
+    if (!type || seen.has(type)) return false;
+    seen.add(type);
+    let symbol = type.aliasSymbol ?? type.getSymbol?.();
+    if (symbol && (symbol.flags & ts.SymbolFlags.Alias)) {
+      try { symbol = checker.getAliasedSymbol(symbol); }
+      catch { return false; }
+    }
+    if (symbol?.getName?.() === "D1Database") return true;
+    if (type.isUnionOrIntersection?.() && type.types.some(member => isD1DatabaseType(member, seen))) return true;
+    if (symbol && (symbol.flags & ts.SymbolFlags.TypeParameter)) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      if (constraint && isD1DatabaseType(constraint, seen)) return true;
+    }
+    if (symbol && (symbol.flags & ts.SymbolFlags.TypeAlias)) {
+      for (const declaration of symbol.declarations ?? []) {
+        if (ts.isTypeAliasDeclaration(declaration) &&
+            isD1DatabaseType(checker.getTypeFromTypeNode(declaration.type), seen)) return true;
+      }
+    }
+    if (symbol && (symbol.flags & ts.SymbolFlags.Interface)) {
+      try { return checker.getBaseTypes(type).some(base => isD1DatabaseType(base, seen)); }
+      catch { return false; }
+    }
+    return false;
+  }
+
   function memberName(access) {
     if (ts.isPropertyAccessExpression(access)) return access.name.text;
     if (ts.isElementAccessExpression(access) && access.argumentExpression &&
@@ -126,6 +153,14 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
             const traced = tracePrepare(receiver);
             if (traced.status === "resolved") flows.push({ path: relative, sinkLine: pos.line + 1, sink: method, ...traced });
             else findings.push({ path: relative, sinkLine: pos.line + 1, sink: method, reason: traced.reason });
+          }
+        } else if (isD1DatabaseType(type)) {
+          if (method === "exec") {
+            const sql = node.arguments[0];
+            if (sql) flows.push({ path: relative, sinkLine: pos.line + 1, sink: "exec", status: "resolved", sql: sql.getText(), prepareLine: null });
+            else findings.push({ path: relative, sinkLine: pos.line + 1, sink: "exec", reason: "exec-without-sql-argument" });
+          } else if (method === undefined) {
+            findings.push({ path: relative, sinkLine: pos.line + 1, sink: "<computed>", reason: "computed-database-method-not-statically-known" });
           }
         } else if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) {
           findings.push({ path: relative, sinkLine: pos.line + 1, sink: method ?? "<computed>", reason: "unresolved-sink-receiver-type" });
