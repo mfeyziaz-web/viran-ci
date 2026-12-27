@@ -34,7 +34,20 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
     }
     if (symbol && (symbol.flags & ts.SymbolFlags.TypeAlias)) {
       for (const declaration of symbol.declarations ?? []) {
-        if (ts.isTypeAliasDeclaration(declaration) && isD1PreparedStatementType(checker.getTypeFromTypeNode(declaration.type), seen)) return true;
+        if (!ts.isTypeAliasDeclaration(declaration)) continue;
+        const typeNode = declaration.type;
+        if (ts.isTypeReferenceNode(typeNode)) {
+          const referencedSymbol = checker.getSymbolAtLocation(typeNode.typeName);
+          if (referencedSymbol) {
+            let resolvedSymbol = referencedSymbol;
+            if (resolvedSymbol.flags & ts.SymbolFlags.Alias) {
+              try { resolvedSymbol = checker.getAliasedSymbol(resolvedSymbol); }
+              catch { resolvedSymbol = undefined; }
+            }
+            if (resolvedSymbol?.getName?.() === "D1PreparedStatement") return true;
+          }
+        }
+        if (isD1PreparedStatementType(checker.getTypeFromTypeNode(typeNode), seen)) return true;
       }
     }
     if (symbol && (symbol.flags & ts.SymbolFlags.Interface)) {
