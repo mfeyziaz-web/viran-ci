@@ -18,7 +18,7 @@ declare const db: D1Database;
 declare const dynamicMethod: string;
 
 db.exec("DELETE FROM direct_exec_static");
-db["exec"](`UPDATE direct_exec_template SET value = 1`);
+db["exec"]("UPDATE direct_exec_template SET value = 1");
 db[dynamicMethod]("SELECT dynamic method");
 `;
 const rootDir = "/ast-guard-d1-exec-sink-fixture";
