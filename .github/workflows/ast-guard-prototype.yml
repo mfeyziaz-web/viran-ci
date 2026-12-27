@@ -65,3 +65,5 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-flow-indirect-fixtures.mjs
       - name: Run prepared-statement type identity fixtures
         run: node experiments/ast-guard-prototype/statement-flow-type-identity-fixtures.mjs
+      - name: Run prepared-statement type composition fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-type-composition-fixtures.mjs
