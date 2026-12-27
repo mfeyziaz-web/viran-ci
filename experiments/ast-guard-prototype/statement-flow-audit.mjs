@@ -59,6 +59,18 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
 
   function tracePrepare(expression, seen = new Set()) {
     const node = unwrap(ts, expression);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const helperSymbol = checker.getSymbolAtLocation(node.expression);
+      const declarations = helperSymbol?.declarations ?? [];
+      const helper = declarations.find(declaration => ts.isFunctionDeclaration(declaration));
+      if (helper && helper.type && helper.body && helper.parameters.length === 0 &&
+          isD1PreparedStatementType(checker.getTypeFromTypeNode(helper.type)) &&
+          helper.body.statements.length === 1 && ts.isReturnStatement(helper.body.statements[0]) &&
+          helper.body.statements[0].expression) {
+        return tracePrepare(helper.body.statements[0].expression, seen);
+      }
+      return { status: "unresolved", reason: "unsupported-statement-helper-call" };
+    }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       const receiver = node.expression.expression;
