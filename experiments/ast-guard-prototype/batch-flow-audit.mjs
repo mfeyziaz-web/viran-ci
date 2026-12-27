@@ -149,6 +149,13 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
         findings.push("unsupported array mutator: " + method);
       }
     }
+    if (ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+        ts.isIdentifier(node.left) &&
+        resolvesToArray(ts, checker, node.left, symbol)) {
+      findings.push("D1.batch array or alias is reassigned; array identity is not statically stable");
+    }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
         ts.isElementAccessExpression(node.left) && ts.isIdentifier(node.left.expression) &&
         checker.getSymbolAtLocation(node.left.expression) === symbol) {
