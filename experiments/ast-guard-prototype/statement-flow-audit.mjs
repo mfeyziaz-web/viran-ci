@@ -11,7 +11,7 @@ function unwrap(ts, node) {
 }
 
 export function analyzeStatementFlows(ts, checker, program, rootDir) {
-  const sinkMethods = new Set(["first", "all", "run"]);
+  const sinkMethods = new Set(["first", "all", "run", "raw"]);
   const flows = [];
   const findings = [];
   const files = program.getSourceFiles().filter(file => {
