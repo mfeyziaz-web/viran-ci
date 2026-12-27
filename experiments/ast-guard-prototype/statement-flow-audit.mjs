@@ -58,6 +58,15 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
     return false;
   }
 
+  function memberName(access) {
+    if (ts.isPropertyAccessExpression(access)) return access.name.text;
+    if (ts.isElementAccessExpression(access) && access.argumentExpression &&
+        (ts.isStringLiteral(access.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(access.argumentExpression))) {
+      return access.argumentExpression.text;
+    }
+    return undefined;
+  }
+
   function tracePrepare(expression, seen = new Set()) {
     const node = unwrap(ts, expression);
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
@@ -72,14 +81,16 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
       }
       return { status: "unresolved", reason: "unsupported-statement-helper-call" };
     }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const method = node.expression.name.text;
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+      const method = memberName(node.expression);
       const receiver = node.expression.expression;
       if (method === "prepare") {
         const sql = node.arguments[0];
         return sql ? { status: "resolved", sql: sql.getText(), prepareLine: node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1 } : { status: "unresolved", reason: "prepare-without-sql-argument" };
       }
       if (method === "bind") return tracePrepare(receiver, seen);
+      if (method === undefined) return { status: "unresolved", reason: "computed-statement-method-not-statically-known" };
     }
     if (ts.isIdentifier(node)) {
       const symbol = checker.getSymbolAtLocation(node);
@@ -102,17 +113,22 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
   for (const sourceFile of files) {
     const relative = path.relative(rootDir, sourceFile.fileName).split(path.sep).join("/");
     const visit = node => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && sinkMethods.has(node.expression.name.text)) {
+      if (ts.isCallExpression(node) &&
+          (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+        const method = memberName(node.expression);
         const receiver = node.expression.expression;
         const type = checker.getTypeAtLocation(receiver);
+        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
         if (isD1PreparedStatementType(type)) {
-          const traced = tracePrepare(receiver);
-          const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-          if (traced.status === "resolved") flows.push({ path: relative, sinkLine: pos.line + 1, sink: node.expression.name.text, ...traced });
-          else findings.push({ path: relative, sinkLine: pos.line + 1, sink: node.expression.name.text, reason: traced.reason });
+          if (method === undefined) {
+            findings.push({ path: relative, sinkLine: pos.line + 1, sink: "<computed>", reason: "computed-sink-method-not-statically-known" });
+          } else if (sinkMethods.has(method)) {
+            const traced = tracePrepare(receiver);
+            if (traced.status === "resolved") flows.push({ path: relative, sinkLine: pos.line + 1, sink: method, ...traced });
+            else findings.push({ path: relative, sinkLine: pos.line + 1, sink: method, reason: traced.reason });
+          }
         } else if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) {
-          const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-          findings.push({ path: relative, sinkLine: pos.line + 1, sink: node.expression.name.text, reason: "unresolved-sink-receiver-type" });
+          findings.push({ path: relative, sinkLine: pos.line + 1, sink: method ?? "<computed>", reason: "unresolved-sink-receiver-type" });
         }
       }
       ts.forEachChild(node, visit);
