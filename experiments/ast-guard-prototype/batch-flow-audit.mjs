@@ -40,8 +40,8 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
       expression.expression.name.text === "map") {
     const mappedType = checker.getTypeAtLocation(expression);
     const elementType = checker.getElementTypeOfArrayType(mappedType);
-    if (elementType && /\\bD1PreparedStatement\\b/.test(checker.typeToString(elementType)) &&
-        !/\\bany\\b|\\bunknown\\b/.test(checker.typeToString(elementType))) {
+    if (elementType && /\bD1PreparedStatement\b/.test(checker.typeToString(elementType)) &&
+        !/\bany\b|\bunknown\b/.test(checker.typeToString(elementType))) {
       return [expression];
     }
     findings.push("D1.batch mapped array element type is not proven as D1PreparedStatement");
