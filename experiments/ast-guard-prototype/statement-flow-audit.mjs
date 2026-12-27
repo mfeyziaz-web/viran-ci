@@ -21,7 +21,11 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
   function isD1PreparedStatementType(type, seen = new Set()) {
     if (!type || seen.has(type)) return false;
     seen.add(type);
-    const symbol = type.aliasSymbol ?? type.getSymbol?.();
+    let symbol = type.aliasSymbol ?? type.getSymbol?.();
+    if (symbol && (symbol.flags & ts.SymbolFlags.Alias)) {
+      try { symbol = checker.getAliasedSymbol(symbol); }
+      catch { return false; }
+    }
     if (symbol?.getName?.() === "D1PreparedStatement") return true;
     if (type.isUnionOrIntersection?.() && type.types.some(member => isD1PreparedStatementType(member, seen))) return true;
     if (symbol && (symbol.flags & ts.SymbolFlags.TypeParameter)) {
