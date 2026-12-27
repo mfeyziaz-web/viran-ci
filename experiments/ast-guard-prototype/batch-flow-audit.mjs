@@ -116,7 +116,9 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
         checker.getSymbolAtLocation(node.expression.expression) === symbol) {
       const method = node.expression.name.text;
       if (method === "push") {
-        if (node.getStart() >= batchCall.getStart()) {
+        if (enclosingScope(ts, node) !== scope) {
+          findings.push("array is mutated inside a nested function or closure; execution order is not statically proven");
+        } else if (node.getStart() >= batchCall.getStart()) {
           findings.push("array is mutated after D1.batch call");
         } else {
           for (const arg of node.arguments) {
