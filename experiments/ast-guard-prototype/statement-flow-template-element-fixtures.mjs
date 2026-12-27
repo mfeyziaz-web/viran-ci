@@ -13,9 +13,9 @@ interface D1Database { prepare(sql: string): D1PreparedStatement; }
 declare const db: D1Database;
 declare const dynamicMethod: string;
 
-db[`prepare`]("SELECT template prepare")[`first`]();
-db[`prepare`]("SELECT template bind") [`bind`](1)[`all`]();
-db.prepare("SELECT template dynamic method")[`first${dynamicMethod}`]();
+db[\`prepare\`]("SELECT template prepare")[\`first\`]();
+db[\`prepare\`]("SELECT template bind") [\`bind\`](1)[\`all\`]();
+db.prepare("SELECT template dynamic method")[\`first\${dynamicMethod}\`]();
 `;
 const rootDir = "/ast-guard-template-element-access-fixture";
 const fileName = path.join(rootDir, "src", "fixture.ts");
