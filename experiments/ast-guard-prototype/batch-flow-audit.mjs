@@ -167,13 +167,21 @@ export function analyzeBatchCalls(ts, checker, program, rootDir) {
           (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
         const method = memberName(ts, node.expression);
         const receiver = node.expression.expression;
-        if (method !== "batch" || !hasNamedType(ts, checker, checker.getTypeAtLocation(receiver), "D1Database")) {
+        const isD1Database = hasNamedType(ts, checker, checker.getTypeAtLocation(receiver), "D1Database");
+        if (!isD1Database || (method !== "batch" && method !== undefined)) {
+          ts.forEachChild(node, visit);
+          return;
+        }
+        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        if (method === undefined) {
+          const detail = "D1Database method name is computed and cannot be statically resolved";
+          summaries.push({ path: relative, line: pos.line + 1, method: "unknown", memberCount: null, cardinality: "unknown", resolved: false });
+          findings.push({ path: relative, line: pos.line + 1, rule: "D1_BATCH_METHOD_DYNAMIC_UNRESOLVED", detail });
           ts.forEachChild(node, visit);
           return;
         }
         const localFindings = [];
         const members = collectArray(ts, checker, node.arguments[0], node, localFindings);
-        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
         const dynamicCardinality = ts.isCallExpression(node.arguments[0]) && ts.isPropertyAccessExpression(node.arguments[0].expression) && node.arguments[0].expression.name.text === "map";
         summaries.push({ path: relative, line: pos.line + 1, memberCount: dynamicCardinality ? null : members.length, cardinality: dynamicCardinality ? "dynamic" : "static", resolved: localFindings.length === 0 });
         for (const detail of localFindings) findings.push({ path: relative, line: pos.line + 1, rule: "D1_BATCH_FLOW_UNRESOLVED", detail });
