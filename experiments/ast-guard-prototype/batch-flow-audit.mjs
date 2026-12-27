@@ -94,7 +94,7 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
       const isDeclarationName = ts.isVariableDeclaration(parent) && parent.name === node;
       const isPushReceiver = ts.isPropertyAccessExpression(parent) && parent.expression === node &&
         parent.name.text === "push" && ts.isCallExpression(parent.parent);
-      const isBatchArgument = parent === batchCall.arguments[0];
+      const isBatchArgument = node === batchCall.arguments[0];
       const isInitializerReference = ts.isVariableDeclaration(parent) && parent.initializer === node;
       if (!isDeclarationName && !isPushReceiver && !isBatchArgument && !isInitializerReference) {
         const refPos = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
