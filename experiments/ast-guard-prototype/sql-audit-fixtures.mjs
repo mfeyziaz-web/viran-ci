@@ -4,6 +4,9 @@ import { analyzeSql, tokenizeSql } from "./sql-parser.mjs";
 const protectedTable = "data_plane_signing_keys";
 const cases = [
   { name: "plain select is read", sql: "SELECT * FROM data_plane_signing_keys", kind: "read" },
+  { name: "explain update is non-mutating", sql: "EXPLAIN UPDATE data_plane_signing_keys SET status='x'", kind: "read" },
+  { name: "explain query plan delete is non-mutating", sql: "EXPLAIN QUERY PLAN DELETE FROM data_plane_signing_keys", kind: "read" },
+  { name: "with cte then insert", sql: "WITH candidate(id) AS (SELECT ?) INSERT INTO data_plane_source_events(id) SELECT id FROM candidate", kind: "write", table: "data_plane_source_events" },
   { name: "insert target", sql: "INSERT INTO data_plane_source_events(id) VALUES (?)", kind: "write", table: "data_plane_source_events" },
   { name: "insert returning remains write", sql: "INSERT INTO data_plane_signing_keys(key_id) VALUES (?) RETURNING key_id", kind: "write", table: protectedTable },
   { name: "replace target", sql: "REPLACE INTO data_plane_key_challenges(id) VALUES (?)", kind: "write", table: "data_plane_key_challenges" },
