@@ -24,6 +24,10 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
     const symbol = type.aliasSymbol ?? type.getSymbol?.();
     if (symbol?.getName?.() === "D1PreparedStatement") return true;
     if (type.isUnionOrIntersection?.() && type.types.some(member => isD1PreparedStatementType(member, seen))) return true;
+    if (symbol && (symbol.flags & ts.SymbolFlags.TypeParameter)) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      if (constraint && isD1PreparedStatementType(constraint, seen)) return true;
+    }
     if (symbol && (symbol.flags & ts.SymbolFlags.TypeAlias)) {
       for (const declaration of symbol.declarations ?? []) {
         if (ts.isTypeAliasDeclaration(declaration) && isD1PreparedStatementType(checker.getTypeFromTypeNode(declaration.type), seen)) return true;
