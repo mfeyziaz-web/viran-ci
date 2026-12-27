@@ -16,7 +16,7 @@ export function analyzeStatementSinks(ts, checker, program, rootDir) {
     const symbol = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName() ?? "";
     const name = checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation);
     const descriptor = symbol + " " + name;
-    if (/\\bD1PreparedStatement\\b/.test(descriptor)) return "d1-statement";
+    if (/\bD1PreparedStatement\b/.test(descriptor)) return "d1-statement";
     if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) return "unresolved";
     return "other";
   }
