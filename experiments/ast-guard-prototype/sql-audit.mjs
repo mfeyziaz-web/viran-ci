@@ -20,13 +20,38 @@ const productionFiles = program.getSourceFiles().filter(file => {
 const findings = [];
 const counts = { sourceFiles: productionFiles.length, d1Prepare: 0, d1Exec: 0, d1Batch: 0, sqlStatements: 0, protectedWrites: 0, dynamicSql: 0, unsupportedSql: 0, unresolvedD1Receivers: 0 };
 
+function hasNamedType(type, expectedName, seen = new Set()) {
+  if (!type || seen.has(type)) return false;
+  seen.add(type);
+  let symbol = type.aliasSymbol ?? type.getSymbol?.();
+  if (symbol && (symbol.flags & ts.SymbolFlags.Alias)) {
+    try { symbol = checker.getAliasedSymbol(symbol); }
+    catch { return false; }
+  }
+  if (symbol?.getName?.() === expectedName) return true;
+  if (type.isUnionOrIntersection?.() &&
+      type.types.some(member => hasNamedType(member, expectedName, seen))) return true;
+  if (symbol && (symbol.flags & ts.SymbolFlags.TypeParameter)) {
+    const constraint = checker.getBaseConstraintOfType(type);
+    if (constraint && hasNamedType(constraint, expectedName, seen)) return true;
+  }
+  if (symbol && (symbol.flags & ts.SymbolFlags.TypeAlias)) {
+    for (const declaration of symbol.declarations ?? []) {
+      if (ts.isTypeAliasDeclaration(declaration) &&
+          hasNamedType(checker.getTypeFromTypeNode(declaration.type), expectedName, seen)) return true;
+    }
+  }
+  if (symbol && (symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.Class))) {
+    try { return checker.getBaseTypes(type).some(base => hasNamedType(base, expectedName, seen)); }
+    catch { return false; }
+  }
+  return false;
+}
+
 function receiverClass(receiver) {
   const type = checker.getTypeAtLocation(receiver);
-  const symbolName = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName() ?? "";
-  const typeName = checker.typeToString(type, receiver, ts.TypeFormatFlags.NoTruncation);
-  const descriptor = `${symbolName} ${typeName}`;
-  if (/\bD1Database\b|\bD1PreparedStatement\b/.test(descriptor)) return "d1";
-  if (/\bSqlStorage\b/.test(descriptor)) return "do-sqlite";
+  if (hasNamedType(type, "D1Database")) return "d1-database";
+  if (hasNamedType(type, "SqlStorage")) return "do-sqlite";
   if (type.flags === ts.TypeFlags.Any || type.flags === ts.TypeFlags.Unknown) return "unresolved";
   return "other";
 }
@@ -57,7 +82,7 @@ for (const sourceFile of productionFiles) {
       const method = memberName(node.expression);
       const receiver = node.expression.expression;
       const classification = receiverClass(receiver);
-      if (classification === "d1" && (method === "prepare" || method === "exec" || method === "batch" || method === undefined)) {
+      if (classification === "d1-database" && (method === "prepare" || method === "exec" || method === "batch" || method === undefined)) {
         if (method === undefined) {
           const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
           counts.unresolvedD1Receivers++;
