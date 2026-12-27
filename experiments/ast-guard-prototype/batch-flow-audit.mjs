@@ -36,8 +36,19 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
     }
     return members;
   }
+  if (ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === "map") {
+    const mappedType = checker.getTypeAtLocation(expression);
+    const elementType = checker.getElementTypeOfArrayType(mappedType);
+    if (elementType && /\\bD1PreparedStatement\\b/.test(checker.typeToString(elementType)) &&
+        !/\\bany\\b|\\bunknown\\b/.test(checker.typeToString(elementType))) {
+      return [expression];
+    }
+    findings.push("D1.batch mapped array element type is not proven as D1PreparedStatement");
+    return [];
+  }
   if (!ts.isIdentifier(expression)) {
-    findings.push("D1.batch argument is not a direct array literal or local array identifier");
+    findings.push("D1.batch argument is not a direct array literal, mapped array, or local array identifier");
     return [];
   }
   const symbol = checker.getSymbolAtLocation(expression);
@@ -128,7 +139,8 @@ export function analyzeBatchCalls(ts, checker, program, rootDir) {
         const localFindings = [];
         const members = collectArray(ts, checker, node.arguments[0], node, localFindings);
         const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        summaries.push({ path: relative, line: pos.line + 1, memberCount: members.length, resolved: localFindings.length === 0 });
+        const dynamicCardinality = ts.isCallExpression(node.arguments[0]) && ts.isPropertyAccessExpression(node.arguments[0].expression) && node.arguments[0].expression.name.text === "map";
+        summaries.push({ path: relative, line: pos.line + 1, memberCount: dynamicCardinality ? null : members.length, cardinality: dynamicCardinality ? "dynamic" : "static", resolved: localFindings.length === 0 });
         for (const detail of localFindings) findings.push({ path: relative, line: pos.line + 1, rule: "D1_BATCH_FLOW_UNRESOLVED", detail });
       }
       ts.forEachChild(node, visit);
@@ -137,6 +149,6 @@ export function analyzeBatchCalls(ts, checker, program, rootDir) {
   }
   return { batchCalls: summaries.length, resolvedBatchCalls: summaries.filter(x => x.resolved).length,
     unresolvedBatchCalls: summaries.filter(x => !x.resolved).length,
-    totalResolvedMembers: summaries.reduce((n, x) => n + (x.resolved ? x.memberCount : 0), 0),
+    totalResolvedMembers: summaries.reduce((n, x) => n + (x.resolved && x.memberCount !== null ? x.memberCount : 0), 0),
     summaries, findings };
 }
