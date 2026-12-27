@@ -9,6 +9,8 @@ const root = await mkdtemp(path.join(os.tmpdir(), "viran-batch-flow-"));
 const cases = [
   ["direct-array", "async function run(db: D1Database) { await db.batch([db.prepare('SELECT 1')]); }", true],
   ["const-array-push", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; items.push(db.prepare('SELECT 1')); await db.batch(items); }", true],
+  ["nested-function-push-before-batch", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; function add() { items.push(db.prepare('SELECT 1')); } await db.batch(items); }", false],
+  ["nested-function-push-after-batch", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; function add() { items.push(db.prepare('SELECT 1')); } await db.batch(items); add(); }", false],
   ["helper-return", "async function run(db: D1Database) { function make(): D1PreparedStatement { return db.prepare('SELECT 1'); } const items: D1PreparedStatement[] = []; items.push(make()); await db.batch(items); }", true],
   ["async-helper-return", "async function run(db: D1Database) { async function make(): Promise<D1PreparedStatement> { return db.prepare('SELECT 1'); } const items: D1PreparedStatement[] = []; items.push(await make()); await db.batch(items); }", true],
   ["local-alias", "async function run(db: D1Database) { const items: D1PreparedStatement[] = [db.prepare('SELECT 1')]; const alias = items; await db.batch(alias); }", true],
