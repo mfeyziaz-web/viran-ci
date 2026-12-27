@@ -31,6 +31,12 @@ const originalFileExists = host.fileExists.bind(host);
 host.fileExists = name => sources.has(path.resolve(name)) || originalFileExists(name);
 const originalReadFile = host.readFile.bind(host);
 host.readFile = name => sources.get(path.resolve(name)) ?? originalReadFile(name);
+host.resolveModuleNames = (moduleNames, containingFile) => moduleNames.map(moduleName => {
+  if (moduleName === "./types.js" && path.resolve(containingFile) === path.resolve(rootDir, "src/fixture.ts")) {
+    return { resolvedFileName: path.resolve(rootDir, "src/types.ts"), extension: ts.Extension.Ts, isExternalLibraryImport: false };
+  }
+  return ts.resolveModuleName(moduleName, containingFile, options, host).resolvedModule;
+});
 const program = ts.createProgram([...sources.keys()], options, host);
 const result = analyzeStatementFlows(ts, program.getTypeChecker(), program, rootDir);
 if (result.correlatedSinks !== 1 || result.unresolvedFlows !== 1 || result.findings[0]?.reason !== "statement-alias-has-no-local-initializer") {
