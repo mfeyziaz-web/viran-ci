@@ -16,7 +16,7 @@ declare const db: D1Database;
 declare const dynamicMethod: string;
 
 db["exec"]("DELETE FROM data_plane_signing_keys WHERE key_id = 'computed-static'");
-db[`exec`]("UPDATE data_plane_source_instances SET status = 'blocked'");
+db[${"`exec`"}]("UPDATE data_plane_source_instances SET status = 'blocked'");
 db[dynamicMethod]("DELETE FROM data_plane_key_challenges");
 `;
 const rootDir = "/ast-guard-d1-sql-access-fixture";
