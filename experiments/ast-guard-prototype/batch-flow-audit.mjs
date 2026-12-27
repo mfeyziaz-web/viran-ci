@@ -1,12 +1,46 @@
 import path from "node:path";
 
-function typeName(checker, node) {
-  return checker.typeToString(checker.getTypeAtLocation(node), node, 0);
+function hasNamedType(ts, checker, type, expectedName, seen = new Set()) {
+  if (!type || seen.has(type)) return false;
+  seen.add(type);
+  let symbol = type.aliasSymbol ?? type.getSymbol?.();
+  if (symbol && (symbol.flags & ts.SymbolFlags.Alias)) {
+    try { symbol = checker.getAliasedSymbol(symbol); }
+    catch { return false; }
+  }
+  if (symbol?.getName?.() === expectedName) return true;
+  if (type.isUnionOrIntersection?.() &&
+      type.types.some(member => hasNamedType(ts, checker, member, expectedName, seen))) return true;
+  if (symbol && (symbol.flags & ts.SymbolFlags.TypeParameter)) {
+    const constraint = checker.getBaseConstraintOfType(type);
+    if (constraint && hasNamedType(ts, checker, constraint, expectedName, seen)) return true;
+  }
+  if (symbol && (symbol.flags & ts.SymbolFlags.TypeAlias)) {
+    for (const declaration of symbol.declarations ?? []) {
+      if (ts.isTypeAliasDeclaration(declaration) &&
+          hasNamedType(ts, checker, checker.getTypeFromTypeNode(declaration.type), expectedName, seen)) return true;
+    }
+  }
+  if (symbol && (symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.Class))) {
+    try { return checker.getBaseTypes(type).some(base => hasNamedType(ts, checker, base, expectedName, seen)); }
+    catch { return false; }
+  }
+  return false;
 }
 
-function isPreparedStatement(checker, node) {
-  const name = typeName(checker, node);
-  return /\bD1PreparedStatement\b/.test(name) && !/\bany\b|\bunknown\b/.test(name);
+function isPreparedStatement(ts, checker, node) {
+  const type = checker.getTypeAtLocation(node);
+  return type.flags !== ts.TypeFlags.Any && type.flags !== ts.TypeFlags.Unknown &&
+    hasNamedType(ts, checker, type, "D1PreparedStatement");
+}
+
+function memberName(ts, expression) {
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  if (ts.isElementAccessExpression(expression) && expression.argumentExpression &&
+      (ts.isStringLiteral(expression.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(expression.argumentExpression))) {
+    return expression.argumentExpression.text;
+  }
+  return undefined;
 }
 
 function symbolAt(checker, node) {
@@ -31,7 +65,7 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
         findings.push("spread element in D1.batch array is not statically expanded");
         continue;
       }
-      if (!isPreparedStatement(checker, element)) findings.push("array element is not resolved as D1PreparedStatement");
+      if (!isPreparedStatement(ts, checker, element)) findings.push("array element is not resolved as D1PreparedStatement");
       members.push(element);
     }
     return members;
@@ -40,8 +74,8 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
       expression.expression.name.text === "map") {
     const mappedType = checker.getTypeAtLocation(expression);
     const elementType = checker.getElementTypeOfArrayType(mappedType);
-    if (elementType && /\bD1PreparedStatement\b/.test(checker.typeToString(elementType)) &&
-        !/\bany\b|\bunknown\b/.test(checker.typeToString(elementType))) {
+    if (elementType && elementType.flags !== ts.TypeFlags.Any && elementType.flags !== ts.TypeFlags.Unknown &&
+        hasNamedType(ts, checker, elementType, "D1PreparedStatement")) {
       return [expression];
     }
     findings.push("D1.batch mapped array element type is not proven as D1PreparedStatement");
@@ -87,7 +121,7 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
         } else {
           for (const arg of node.arguments) {
             if (ts.isSpreadElement(arg)) findings.push("spread argument to array.push is unresolved");
-            else if (!isPreparedStatement(checker, arg)) findings.push("array.push argument is not resolved as D1PreparedStatement");
+            else if (!isPreparedStatement(ts, checker, arg)) findings.push("array.push argument is not resolved as D1PreparedStatement");
             else members.push(arg);
           }
         }
@@ -129,10 +163,11 @@ export function analyzeBatchCalls(ts, checker, program, rootDir) {
   for (const sourceFile of files) {
     const relative = path.relative(rootDir, sourceFile.fileName).split(path.sep).join("/");
     const visit = node => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === "batch") {
-        const receiverType = checker.typeToString(checker.getTypeAtLocation(node.expression.expression), node.expression.expression, 0);
-        if (!/\bD1Database\b/.test(receiverType)) {
+      if (ts.isCallExpression(node) &&
+          (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+        const method = memberName(ts, node.expression);
+        const receiver = node.expression.expression;
+        if (method !== "batch" || !hasNamedType(ts, checker, checker.getTypeAtLocation(receiver), "D1Database")) {
           ts.forEachChild(node, visit);
           return;
         }
