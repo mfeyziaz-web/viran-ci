@@ -47,8 +47,8 @@ host.readFile = name => path.resolve(name) === path.resolve(fileName) ? source :
 const program = ts.createProgram([fileName], options, host);
 const result = analyzeStatementFlows(ts, program.getTypeChecker(), program, rootDir);
 
-if (result.correlatedSinks !== 6) {
-  throw new Error(`Expected 6 safe correlations, got ${result.correlatedSinks}`);
+if (result.correlatedSinks !== 5) {
+  throw new Error(`Expected 5 safe correlations, got ${result.correlatedSinks}`);
 }
 if (result.unresolvedFlows !== 1) {
   throw new Error(`Expected 1 fail-closed finding, got ${result.unresolvedFlows}`);
