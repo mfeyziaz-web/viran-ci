@@ -34,7 +34,13 @@ export function analyzeStatementFlows(ts, checker, program, rootDir) {
       if (!symbol || seen.has(symbol)) return { status: "unresolved", reason: "missing-or-cyclic-statement-alias" };
       seen.add(symbol);
       for (const declaration of symbol.declarations ?? []) {
-        if (ts.isVariableDeclaration(declaration) && declaration.initializer) return tracePrepare(declaration.initializer, seen);
+        if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+          const declarationList = declaration.parent;
+          if (!ts.isVariableDeclarationList(declarationList) || !(declarationList.flags & ts.NodeFlags.Const)) {
+            return { status: "unresolved", reason: "mutable-statement-alias-is-not-statically-stable" };
+          }
+          return tracePrepare(declaration.initializer, seen);
+        }
       }
       return { status: "unresolved", reason: "statement-alias-has-no-local-initializer" };
     }
