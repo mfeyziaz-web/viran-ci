@@ -59,3 +59,5 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-flow-negative-fixtures.mjs
       - name: Run complex statement-flow fixtures
         run: node experiments/ast-guard-prototype/statement-flow-complex-fixtures.mjs
+      - name: Run scope and shared-closure statement-flow fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-scope-fixtures.mjs
