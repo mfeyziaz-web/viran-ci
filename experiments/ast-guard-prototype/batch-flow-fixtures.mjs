@@ -19,7 +19,14 @@ const cases = [
   ["spread-push", "async function run(db: D1Database, items: D1PreparedStatement[], other: D1PreparedStatement[]) { items.push(...other); await db.batch(items); }", false],
   ["unsupported-mutator", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; items.unshift(db.prepare('SELECT 1')); await db.batch(items); }", false],
   ["array-escape", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; mutate(items); await db.batch(items); } declare function mutate(items: D1PreparedStatement[]): void;", false],
-  ["indexed-write", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; items[0] = db.prepare('SELECT 1'); await db.batch(items); }", false]
+  ["indexed-write", "async function run(db: D1Database) { const items: D1PreparedStatement[] = []; items[0] = db.prepare('SELECT 1'); await db.batch(items); }", false],
+  ["string-element-access", "async function run(db: D1Database) { await db[\"batch\"]([db.prepare('SELECT 1')]); }", true],
+  ["template-element-access", "async function run(db: D1Database) { await db[\`batch\`]([db.prepare('SELECT 1')]); }", true],
+  ["optional-property-access", "async function run(db: D1Database) { await db?.batch([db.prepare('SELECT 1')]); }", true],
+  ["database-type-alias", "type DbAlias = D1Database; async function run(db: DbAlias) { await db.batch([db.prepare('SELECT 1')]); }", true],
+  ["database-interface-extends", "interface ChildDatabase extends D1Database {} async function run(db: ChildDatabase) { await db.batch([db.prepare('SELECT 1')]); }", true],
+  ["prepared-statement-type-alias", "type StatementAlias = D1PreparedStatement; async function run(db: D1Database) { const items: StatementAlias[] = [db.prepare('SELECT 1')]; await db.batch(items); }", true],
+  ["mapped-prepared-statement-type-alias", "type StatementAlias = D1PreparedStatement; async function run(db: D1Database, steps: string[]) { const statements = steps.map(step => db.prepare(step) as StatementAlias); await db.batch(statements); }", true]
 ];
 
 try {
