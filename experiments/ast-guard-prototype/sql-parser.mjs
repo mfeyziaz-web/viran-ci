@@ -137,8 +137,9 @@ function readTable(tokens, index) {
 function classifyOne(tokens) {
   let i = 0;
   if (word(tokens[i], "EXPLAIN")) {
-    i++;
-    if (word(tokens[i], "QUERY") && word(tokens[i + 1], "PLAN")) i += 2;
+    // SQLite EXPLAIN returns bytecode/query-plan rows; it does not execute the
+    // statement being explained, even when that statement is a mutation.
+    return { kind: "read", command: "EXPLAIN" };
   }
   if (word(tokens[i], "WITH")) {
     const next = afterWith(tokens.slice(i));
