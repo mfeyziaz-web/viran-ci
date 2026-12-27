@@ -4,16 +4,7 @@ import ts from "@typescript/typescript6";
 import { analyzeSql } from "./sql-parser.mjs";
 import { resolveStaticStrings } from "./static-sql.mjs";
 
-const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
-const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
-if (!configPath) throw new Error("tsconfig.json was not found");
-const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
-if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\n"));
-const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(configPath), { noEmit: true }, configPath);
-if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
-const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
-const checker = program.getTypeChecker();
-const rootDir = path.resolve(root);
+export function analyzeD1Sql(ts, checker, program, rootDir) {
 const allowed = process.env.AST_GUARD_LIFECYCLE_PATH ?? "src/services/data-plane-source-lifecycle.ts";
 const protectedTables = new Set([
   "data_plane_source_instances",
@@ -49,15 +40,29 @@ function staticSqlArguments(arg) {
   return { ok: true, sqlValues: [...new Set(values)] };
 }
 
+function memberName(expression) {
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  if (ts.isElementAccessExpression(expression) && expression.argumentExpression &&
+      (ts.isStringLiteral(expression.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(expression.argumentExpression))) {
+    return expression.argumentExpression.text;
+  }
+  return undefined;
+}
+
 for (const sourceFile of productionFiles) {
   const rel = normalize(sourceFile.fileName);
   const visit = node => {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const method = node.expression.name.text;
-      if (method === "prepare" || method === "exec" || method === "batch") {
-        const receiver = node.expression.expression;
-        const classification = receiverClass(receiver);
-        if (classification === "d1") {
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+      const method = memberName(node.expression);
+      const receiver = node.expression.expression;
+      const classification = receiverClass(receiver);
+      if (classification === "d1" && (method === "prepare" || method === "exec" || method === "batch" || method === undefined)) {
+        if (method === undefined) {
+          const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+          counts.unresolvedD1Receivers++;
+          findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule: "D1_METHOD_DYNAMIC_UNRESOLVED", detail: "D1Database method is not statically known" });
+        } else {
           if (method === "prepare") counts.d1Prepare++;
           if (method === "exec") counts.d1Exec++;
           if (method === "batch") counts.d1Batch++;
@@ -96,11 +101,12 @@ for (const sourceFile of productionFiles) {
               }
             }
           }
-        } else if (classification === "unresolved" && (method === "prepare" || method === "exec" || method === "batch")) {
-          counts.unresolvedD1Receivers++;
-          const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-          findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule: "D1_RECEIVER_TYPE_UNRESOLVED", detail: method });
         }
+      } else if (classification === "unresolved" &&
+          (method === "prepare" || method === "exec" || method === "batch" || method === undefined)) {
+        counts.unresolvedD1Receivers++;
+        const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        findings.push({ path: rel, line: position.line + 1, column: position.character + 1, rule: "D1_RECEIVER_TYPE_UNRESOLVED", detail: method ?? "<computed>" });
       }
     }
     ts.forEachChild(node, visit);
@@ -108,8 +114,23 @@ for (const sourceFile of productionFiles) {
   visit(sourceFile);
 }
 findings.sort((a,b) => a.path.localeCompare(b.path) || a.line-b.line || a.column-b.column || a.rule.localeCompare(b.rule));
-console.log(JSON.stringify({ probe: "viran-protected-d1-sql-audit", typescriptVersion: ts.version, counts, findings }, null, 2));
-if (findings.length) {
-  console.error("Protected D1 SQL audit found violations or unresolved analysis paths.");
-  process.exitCode = 5;
+return { counts, findings };
 }
+
+async function main() {
+  const root = path.resolve(process.env.AST_GUARD_PROJECT_ROOT ?? process.cwd());
+  const configPath = ts.findConfigFile(root, ts.sys.fileExists, "tsconfig.json");
+  if (!configPath) throw new Error("tsconfig.json was not found");
+  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\\n"));
+  const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(configPath), { noEmit: true }, configPath);
+  if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\\n")).join("\\n"));
+  const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
+  const result = analyzeD1Sql(ts, program.getTypeChecker(), program, root);
+  console.log(JSON.stringify({ probe: "viran-protected-d1-sql-audit", typescriptVersion: ts.version, ...result }, null, 2));
+  if (result.findings.length) {
+    console.error("Protected D1 SQL audit found violations or unresolved analysis paths.");
+    process.exitCode = 5;
+  }
+}
+if (process.argv[1] && import.meta.url === new URL(`file://${path.resolve(process.argv[1])}`).href) await main();
