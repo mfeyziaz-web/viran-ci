@@ -77,3 +77,5 @@ jobs:
         run: node experiments/ast-guard-prototype/statement-flow-wrapper-fixtures.mjs
       - name: Run prepared-statement element-access fixtures
         run: node experiments/ast-guard-prototype/statement-flow-element-access-fixtures.mjs
+      - name: Run prepared-statement optional-chain fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-optional-chain-fixtures.mjs
