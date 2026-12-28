@@ -60,8 +60,7 @@ function hasConditionalExecutionContext(ts, node, scope) {
         ts.isCaseClause(current) || ts.isDefaultClause(current) ||
         ts.isForStatement(current) || ts.isForInStatement(current) ||
         ts.isForOfStatement(current) || ts.isWhileStatement(current) ||
-        ts.isDoStatement(current) || ts.isTryStatement(current) ||
-        ts.isCatchClause(current) || ts.isConditionalExpression(current)) return true;
+        ts.isDoStatement(current) || ts.isCatchClause(current) || ts.isConditionalExpression(current)) return true;
     if (ts.isBinaryExpression(current)) {
       const kind = current.operatorToken.kind;
       if (kind === ts.SyntaxKind.AmpersandAmpersandToken ||
