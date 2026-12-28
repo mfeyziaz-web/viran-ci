@@ -53,6 +53,26 @@ function enclosingScope(ts, node) {
   return current ?? node.getSourceFile();
 }
 
+function hasConditionalExecutionContext(ts, node, scope) {
+  let current = node.parent;
+  while (current && current !== scope) {
+    if (ts.isIfStatement(current) || ts.isSwitchStatement(current) ||
+        ts.isCaseClause(current) || ts.isDefaultClause(current) ||
+        ts.isForStatement(current) || ts.isForInStatement(current) ||
+        ts.isForOfStatement(current) || ts.isWhileStatement(current) ||
+        ts.isDoStatement(current) || ts.isTryStatement(current) ||
+        ts.isCatchClause(current) || ts.isConditionalExpression(current)) return true;
+    if (ts.isBinaryExpression(current)) {
+      const kind = current.operatorToken.kind;
+      if (kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+          kind === ts.SyntaxKind.BarBarToken ||
+          kind === ts.SyntaxKind.QuestionQuestionToken) return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
 function resolvesToArray(ts, checker, expression, targetSymbol, seen = new Set()) {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
          ts.isTypeAssertionExpression(expression) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(expression))) {
@@ -138,6 +158,8 @@ function collectArray(ts, checker, expression, batchCall, findings, seen = new S
           findings.push("array is mutated inside a nested function or closure; execution order is not statically proven");
         } else if (node.getStart() >= batchCall.getStart()) {
           findings.push("array is mutated after D1.batch call");
+        } else if (hasConditionalExecutionContext(ts, node, scope)) {
+          findings.push("array mutation is conditional or repeated; execution and batch membership are not statically proven");
         } else {
           for (const arg of node.arguments) {
             if (ts.isSpreadElement(arg)) findings.push("spread argument to array.push is unresolved");
