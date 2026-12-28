@@ -1,0 +1,95 @@
+name: VIRAN isolated AST Guard prototype
+
+on:
+  push:
+    branches:
+      - "design/data-plane-lifecycle-ast-guard-spec"
+    paths:
+      - "experiments/ast-guard-prototype/**"
+      - ".github/workflows/ast-guard-prototype.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viran-ast-guard-prototype
+  cancel-in-progress: false
+
+jobs:
+  type-resolution-probe:
+    name: TypeScript, D1/DO separation and protected SQL audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install existing project dependencies
+        run: npm install --no-audit --no-fund
+      - name: Install TypeScript 6 compiler API compatibility package (ephemeral)
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund @typescript/typescript6@^6.0.2
+      - name: Generate local test binding types
+        run: npm run cf-typegen
+      - name: Run isolated read-only type probe
+        run: node experiments/ast-guard-prototype/probe.mjs
+      - name: Run Lifecycle symbol reference audit
+        run: node experiments/ast-guard-prototype/symbol-audit.mjs
+      - name: Run positive and negative symbol-audit fixtures
+        run: node experiments/ast-guard-prototype/symbol-audit-fixtures.mjs
+      - name: Run protected D1 SQL audit
+        run: node experiments/ast-guard-prototype/sql-audit.mjs
+      - name: Run D1 SQL element-access and dynamic-method fixtures
+        run: node experiments/ast-guard-prototype/sql-audit-access-fixtures.mjs
+      - name: Run D1 SQL receiver type-identity fixtures
+        run: node experiments/ast-guard-prototype/sql-audit-type-identity-fixtures.mjs
+      - name: Run SQL tokenizer and classifier fixtures
+        run: node experiments/ast-guard-prototype/sql-audit-fixtures.mjs
+      - name: Run bounded static SQL evaluator fixtures
+        run: node experiments/ast-guard-prototype/static-sql-fixtures.mjs
+      - name: Run D1 batch statement-flow audit
+        run: node experiments/ast-guard-prototype/batch-flow-run.mjs
+      - name: Run D1 batch statement-flow fixtures
+        run: node experiments/ast-guard-prototype/batch-flow-fixtures.mjs
+      - name: Run D1 prepared-statement sink inventory
+        run: node experiments/ast-guard-prototype/statement-sink-audit.mjs
+      - name: Run D1 prepared-statement sink fixtures
+        run: node experiments/ast-guard-prototype/statement-sink-fixtures.mjs
+      - name: Run D1 prepare-to-sink correlation audit
+        run: node experiments/ast-guard-prototype/statement-flow-audit.mjs
+      - name: Run D1 prepare-to-sink correlation fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-fixtures.mjs
+      - name: Run D1 raw() query execution sink fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-raw-sink-fixtures.mjs
+      - name: Run direct D1Database.exec query sink fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-exec-sink-fixtures.mjs
+      - name: Run unsupported statement-flow fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-negative-fixtures.mjs
+      - name: Run complex statement-flow fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-complex-fixtures.mjs
+      - name: Run scope and shared-closure statement-flow fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-scope-fixtures.mjs
+      - name: Run indirect statement-flow fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-indirect-fixtures.mjs
+      - name: Run prepared-statement type identity fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-type-identity-fixtures.mjs
+      - name: Run prepared-statement type composition fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-type-composition-fixtures.mjs
+      - name: Run generic parameter and imported type fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-generic-import-fixtures.mjs
+      - name: Run bounded local statement-helper fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-helper-fixtures.mjs
+      - name: Run unsupported statement-helper fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-helper-negative-fixtures.mjs
+      - name: Run unsupported helper-shape fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-helper-shape-negative-fixtures.mjs
+      - name: Run async and overloaded helper fail-closed fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-helper-async-overload-negative-fixtures.mjs
+      - name: Run prepared-statement expression-wrapper fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-wrapper-fixtures.mjs
+      - name: Run prepared-statement element-access fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-element-access-fixtures.mjs
+      - name: Run prepared-statement optional-chain fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-optional-chain-fixtures.mjs
+      - name: Run prepared-statement template-element-access fixtures
+        run: node experiments/ast-guard-prototype/statement-flow-template-element-fixtures.mjs
